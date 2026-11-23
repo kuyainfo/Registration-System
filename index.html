@@ -854,6 +854,24 @@ pre{background:#2C2C2A;color:#EDEBE4;padding:11px 13px;border-radius:6px;font-si
 .secdiv{margin:24px 0 10px;padding-top:14px;border-top:2px solid var(--line);
         font-size:13px;color:var(--mute);line-height:1.7}
 .secdiv b{display:block;font-size:16px;color:var(--lotto);margin-bottom:3px}
+/* 6x 自助報到機：人站在一兩步外看，字級跟著螢幕高度走（vh），不跟瀏覽器字級 */
+.ks{position:fixed;inset:0;display:flex;flex-direction:column;background:#10161F;color:#fff;z-index:40}
+.kshead{display:flex;justify-content:space-between;align-items:center;gap:20px;
+        padding:2.2vh 3vw;font-size:2.4vh;color:#AEB6C4}
+.kshead b{color:#fff;font-size:3vh}
+#ksbody{flex:1;display:flex;align-items:center;justify-content:center;padding:2vh 4vw}
+.ksbox{width:100%;max-width:1100px;border-radius:24px;padding:7vh 4vw;text-align:center}
+.ksbox.idle{background:#1B2432}
+.ksbox.ok{background:var(--green)}
+.ksbox.warn{background:var(--amber)}
+.kst{font-size:4vh;opacity:.9;margin-bottom:1.5vh}
+.ksname{font-size:clamp(40px,11vh,140px);font-weight:900;line-height:1.15;word-break:break-word}
+.ksname.sm{font-size:clamp(28px,6.5vh,80px)}
+.kstable{font-size:clamp(28px,7vh,90px);margin-top:2vh;font-weight:700}
+.kstable b{font-size:1.5em}
+.kss{font-size:3.2vh;margin-top:2.5vh;opacity:.92;white-space:pre-line}
+.ksin{position:absolute;left:-9999px;top:0;width:1px;height:1px;opacity:0}
+.ksfoot{padding:2.2vh 3vw;font-size:2.4vh;color:#AEB6C4;text-align:center;user-select:none}
 </style>
 </head>
 <body>
@@ -4790,7 +4808,7 @@ function render(){
   navTrack();
   if(MODAL&&MODAL.sticky!==true)paintModal();
   document.getElementById('bar').style.display=(VIEW?'none':'');
-  document.getElementById('logbox').style.display=(VIEW==='form'||VIEW==='me'||VIEW==='stage'||VIEW==='pstage')?'none':'';
+  document.getElementById('logbox').style.display=(VIEW==='form'||VIEW==='me'||VIEW==='stage'||VIEW==='pstage'||VIEW==='kiosk')?'none':'';
   document.getElementById('bar').innerHTML=
     '<span class="tag'+(ERR?' off':'')+'">'+(ERR?'連線異常':'已連線')+'</span>'+
     '<code>'+SUPABASE_URL.replace('https://','')+'</code>'+
@@ -4821,6 +4839,9 @@ function render(){
       if(v){v.srcObject=CAM.stream;v.muted=true;
         v.setAttribute('playsinline','');try{v.play()}catch(_){}}
     }
+    return}
+  if(VIEW==='kiosk'){document.getElementById('app').innerHTML=renderKiosk();
+    const ki=document.getElementById('ksinput');if(ki)ki.focus();
     return}
   if(VIEW==='pstage'){document.getElementById('app').innerHTML=renderPStage();return}
   if(VIEW==='stage'){document.getElementById('app').innerHTML=renderStage();return}
@@ -6401,11 +6422,25 @@ async function selPatch(patch,word){
   const ids=selIds();
   if(!ids.length){alert('請先勾選');return}
   if(!confirm(word+' '+ids.length+' 筆？'))return;
-  busy(word+'中…');
-  const {error}=await sb.from('guests').update(patch).in('id',ids);
+  /* ⚠️ 6x：每 300 筆一批送出。
+     .in('id', ids) 會把所有 id 排進網址，全選 4000 人時網址超過兩萬字，
+     伺服器可能直接拒收（畫面只會顯示「失敗」）。匯入那邊早就是分批的，這裡補上。
+     中途失敗時已送出的批次不會回滾 —— 通過／退回／設語言重做一次結果一樣，
+     所以直接重新讀取，讓畫面跟資料庫一致，再把剩下的人勾起來重按即可。 */
+  let done=0, fail=null;
+  for(const part of chunk(ids,300)){
+    busy(word+'中… '+done+' / '+ids.length);
+    const {error}=await sb.from('guests').update(patch).in('id',part);
+    if(error){fail=error;break}
+    done+=part.length;
+  }
   busy(null);
-  if(error){alert(word+'失敗');log('批次'+word+'失敗',error.message,true);return}
-  log('批次'+word+' '+ids.length+' 筆','update guests where id in (...)');
+  if(fail){
+    alert(word+'失敗'+(done?'\n\n前 '+done+' 筆已完成，其餘 '+(ids.length-done)+' 筆未處理。\n畫面會重新讀取，請再勾選剩下的人重按一次。':''));
+    log('批次'+word+'失敗','已完成 '+done+' / '+ids.length+'　'+fail.message,true);
+    SEL={};SELALL=false;await loadEvent(EVID);return;
+  }
+  log('批次'+word+' '+ids.length+' 筆','update guests where id in (...)，每 300 筆一批');
   SEL={};SELALL=false;
   await loadEvent(EVID);
 }
@@ -6432,11 +6467,21 @@ async function selDelete(){
   /* 刪除會連答案一起消失，不可逆 */
   if(!confirm('刪除 '+ids.length+' 筆賓客資料？\n\n'+
     '他們填過的所有欄位答案會一併消失，且無法復原。'))return;
-  busy('刪除中…');
-  const {error}=await sb.from('guests').delete().in('id',ids);
+  /* ⚠️ 6x：每 300 筆一批，原因同 selPatch */
+  let done=0, fail=null;
+  for(const part of chunk(ids,300)){
+    busy('刪除中… '+done+' / '+ids.length);
+    const {error}=await sb.from('guests').delete().in('id',part);
+    if(error){fail=error;break}
+    done+=part.length;
+  }
   busy(null);
-  if(error){alert('刪除失敗');log('批次刪除失敗',error.message,true);return}
-  log('批次刪除賓客 '+ids.length+' 筆','delete from guests；答案表由 cascade 一併刪除');
+  if(fail){
+    alert('刪除失敗'+(done?'\n\n前 '+done+' 筆已刪除，其餘 '+(ids.length-done)+' 筆未處理。':''));
+    log('批次刪除失敗','已刪除 '+done+' / '+ids.length+'　'+fail.message,true);
+    SEL={};SELALL=false;await loadEvent(EVID);return;
+  }
+  log('批次刪除賓客 '+ids.length+' 筆','delete from guests，每 300 筆一批；答案表由 cascade 一併刪除');
   SEL={};SELALL=false;
   await loadEvent(EVID);
 }
@@ -7485,6 +7530,8 @@ function lotRowsOf(pid){
 function lotDrawable(p){
   const wonAny={}, wonThis={};
   LOTW.forEach(w=>{
+    /* 6x-2：紙本「移除誤登錄」留痕但不算中過獎，與 lottery_draw 同一套規則 */
+    if(w.void_kind==='remove')return;
     wonAny[w.guest_id]=1;
     if(w.prize_id===p.id)wonThis[w.guest_id]=1;
   });
@@ -8602,6 +8649,12 @@ let STG={prize:null,n:1,rows:[],msg:'',busy:false,anim:false,badev:false,roll:fa
                  ⚠️ 跟 ovRows 不同 —— 素材模式不再自動彈視窗，
                     中央就是揭曉的位置；ovRows 只剩 W 鍵的累計名單在用。 */
          started:false, landed:null, ovRows:null, show:null,
+         /* 6x-3：本輪得獎名單彈窗
+            pop      彈窗開著時＝本輪第一位在 STG.rows 的索引；關著＝null
+                     ⚠️ 存索引不存陣列，理由同 show：重抽改的是 STG.rows[i]
+            popPage  彈窗目前第幾頁　popT 自動翻頁計時器
+            popAnim  只有剛抽完那一次要逐一浮出（render 會重建畫面，不擋的話每次重繪都重播） */
+         pop:null, popPage:0, popT:null, popAnim:false,
          /* 6w 快捷鍵：keys 鍵位說明、pick 獎項選單、pickIdx 選單游標 */
          keys:false, pick:false, pickIdx:0};
 /* 單頁上限。24 位＝約 4 欄 6 列，字級還有 2.8vw，投影出去看得清楚。
@@ -8731,7 +8784,7 @@ function stageCenterWin(rows){
 /* 滾動中的那一格。id 沿用 ltrA／ltrB，stageRoll 直接改 textContent，
    不必為了新版面再寫一份滾動邏輯。 */
 function stageCenterRoll(){
-  const rfs=ltFont(STG.n);
+  const rfs=LTROLL+'vw';     /* 6x-4：固定大字，長名字由 stageRoll 自動縮 */
   return '<div class="ltroll">'+
     '<div class="ltcsec ltink" id="ltrB" style="font-size:calc('+rfs+' * .42)">&nbsp;</div>'+
     '<div class="ltcname ltink" id="ltrA" style="font-size:'+rfs+'">&nbsp;</div></div>';
@@ -8802,7 +8855,7 @@ function renderStagePick(){
 function stageKeysOpen(){STG.keys=!STG.keys;STG.pick=false;render()}
 function renderStageKeys(){
   if(!STG.keys)return '';
-  const rows=[['空白','抽獎'],['ESC','關閉名單／選單'],['← →','名單翻頁'],
+  const rows=[['空白','抽獎'],['ESC','關閉得獎名單／選單'],['← →','名單翻頁（彈窗開著時翻彈窗）'],
               ['↑ ↓','切換獎項'],['G','獎項選單'],['W','該獎項完整名單'],
               ['F','全螢幕'],['?','這張說明']]
     .map(function(r){return '<tr><td><kbd>'+r[0]+'</kbd></td><td>'+r[1]+'</td></tr>'}).join('');
@@ -8845,7 +8898,7 @@ function stageKeyDown(e){
 
   if(k==='Escape'){
     e.preventDefault();
-    if(STG.ovRows){stageOvClose();return}
+    if(STG.pop!==null){stageOvClose();return}
     if(STG.all){stageAllClose();return}
     if(STG.show!==null){STG.show=null;render();return}
     return;
@@ -8854,14 +8907,21 @@ function stageKeyDown(e){
   if(k==='?'||(k==='/'&&e.shiftKey)){e.preventDefault();stageKeysOpen();return}
   if(k==='w'||k==='W'){
     e.preventDefault();
-    if(STG.ovRows)return;              /* 名單開著時先 ESC，免得兩層疊在一起 */
+    if(STG.pop!==null)return;          /* 名單開著時先 ESC，免得兩層疊在一起 */
     stageFlash();STG.all?stageAllClose():stageAllOpen();return;
   }
   if(k==='f'||k==='F'){e.preventDefault();stageFull();return}
 
   if(k==='ArrowLeft'||k==='ArrowRight'){
     e.preventDefault();
-    if(STG.ovRows||STG.all||STG.roll)return;
+    /* 6x-3：彈窗開著時，← → 翻的是彈窗的頁 */
+    if(STG.pop!==null){
+      if(STG.rollWid)return;
+      const tp2=Math.max(1,Math.ceil(stagePopRows().length/LTPAGE));
+      if(tp2>1)stagePopGo(Math.min(tp2-1,Math.max(0,STG.popPage+(k==='ArrowLeft'?-1:1))));
+      return;
+    }
+    if(STG.all||STG.roll)return;
     const tp=Math.max(1,Math.ceil(STG.rows.length/LTPAGE));
     if(tp<2)return;
     stagePageGo(Math.min(tp-1,Math.max(0,STG.page+(k==='ArrowLeft'?-1:1))));
@@ -8878,15 +8938,15 @@ function stageKeyDown(e){
     /* ⚠️ 名單開著時空白鍵不做任何事。
        必須先 ESC 收掉才能抽下一輪 —— 抽獎是不可逆動作，
        現場搶快出錯的代價比慢一拍高。 */
-    if(STG.ovRows||STG.all||STG.show!==null)return;
+    if(STG.pop!==null||STG.all||STG.show!==null)return;
     if(STG.busy||STG.roll)return;
     if(stageMode(ev())!=='none'&&!STG.started){stageFlash();stageBegin();return}
     stageFlash();stageDraw();return;
   }
 }
 document.addEventListener('keydown',stageKeyDown);
-function stageOvOpen(rows){STG.ovRows=rows}
-function stageOvClose(){STG.ovRows=null;render()}
+function stageOvOpen(start){stagePopOpen(start)}
+function stageOvClose(){stagePopStop();STG.pop=null;STG.popAnim=false;render()}
 
 /* 動畫每次抽都從頭播。
    ⚠️ 要在 render() 把 video 畫出來之後才抓得到，所以延後一拍。
@@ -8902,30 +8962,115 @@ function stagePlayAnim(){
 
 /* 本輪剛抽出的那幾位。接近全螢幕，不是置中對話框 ——
    24 位鋪滿全螢幕字級才 2.8vw，塞進有邊框的小視窗投影到後排就看不清了。 */
+/* =========================================================
+   6x-3：本輪得獎名單彈窗（2026-11-23 Neal 定）
+
+   拉霸停下的同時跳出，有素材、沒素材兩種版面都一樣。
+   ⚠️ 這是把 6w-2（10/06）的「素材模式直接在底圖中央公布」改回彈窗 ——
+      是 Neal 看過實際效果後的決定，不要再改回中央公布。
+
+   ・接近全螢幕的深色遮罩（同 W 鍵完整名單），字級跟中央公布一樣大，後排看得清楚
+   ・名字逐一浮出，間隔沿用「浮出間隔」設定
+   ・一個一個抽：只顯示剛抽到的那一位
+   ・超過 24 位分頁，自動翻頁（沿用翻頁秒數設定），← → 也可以手動翻
+   ・重抽、作廢在彈窗裡做，一樣是滑鼠移過去才出現
+   ・開著的時候空白鍵不抽下一輪 —— 要先 ESC 或按「關閉」。抽獎不可逆，寧可慢一拍
+   ========================================================= */
+function stagePopRows(){return STG.pop===null?[]:STG.rows.slice(STG.pop)}
+function stagePopStop(){if(STG.popT){clearTimeout(STG.popT);STG.popT=null}}
+function stagePopOpen(start){
+  stagePopStop();
+  STG.pop=start;STG.popPage=0;STG.popAnim=true;
+  stagePopAuto();      /* 先排好計時器再畫，第一次畫面就看得到「自動翻頁中」 */
+  render();
+}
+function stagePopAuto(){
+  stagePopStop();
+  const n=stagePopRows().length;
+  const total=Math.ceil(n/LTPAGE);
+  if(total<2)return;
+  const e=ev()||{};
+  const gap=e.stage_gap||800;
+  const hold=(e.stage_page==null?6000:e.stage_page);
+  /* 第一頁要等名字浮出完才開始算停留時間，否則還在冒出來就被翻走 */
+  const first=Math.min(n,LTPAGE)*gap+hold;
+  const step=function(){
+    if(STG.pop===null)return;
+    if(STG.popPage>=total-1){STG.popT=null;render();return}
+    STG.popPage++;render();
+    STG.popT=setTimeout(step,hold);
+  };
+  STG.popT=setTimeout(step,first);
+}
+function stagePopGo(i){stagePopStop();STG.popPage=i;render()}
+
 function renderStageOv(){
-  if(!STG.ovRows||!STG.ovRows.length)return '';
+  if(STG.pop===null)return '';
+  const rows=stagePopRows();
+  if(!rows.length)return '';
   const p=stagePrize();
-  const n=STG.ovRows.length;
-  const cols=ltCols(Math.min(n,LTPAGE));
-  const base=parseFloat(ltFont(Math.min(n,LTPAGE)))||3.4;
+  const e=ev()||{};
+  const gap=e.stage_gap||800;
+  const tp=Math.max(1,Math.ceil(rows.length/LTPAGE));
+  if(STG.popPage>tp-1)STG.popPage=tp-1;
+  if(STG.popPage<0)STG.popPage=0;
+  const view=rows.slice(STG.popPage*LTPAGE,(STG.popPage+1)*LTPAGE);
+  /* 只有剛抽完的第一頁逐一浮出；翻到第二頁之後直接定格（同原本名單的規則） */
+  const an=STG.popAnim&&STG.popPage===0;
+  STG.popAnim=false;
+  const n=view.length;
+  const cols=ltCols(n);
+  const base=parseFloat(ltFont(n))||3.4;
   const cellW=ltCellW(cols);
-  const cards=STG.ovRows.map(function(r){
+  const cards=view.map(function(r,i){
+    /* 這一格正在重抽：畫成滾動容器。id 必須是 ltrA／ltrB，stageRoll() 直接改它們。
+       ⚠️ 背景那一份名單在彈窗開著時不會畫滾動格，id 不會重複 */
+    if(r.wid&&r.wid===STG.rollWid){
+      return '<div class="ltone ltrolling" style="animation:none;opacity:1;transform:none">'+
+        '<div class="ltrsec ltsec" id="ltrB">&nbsp;</div>'+
+        '<div class="ltrname ltname" id="ltrA">&nbsp;</div></div>';
+    }
     const nm=lotShow(r.gid);
     const fz=ltCellFont(nm.a,base,cellW);
-    return '<div class="ltone" style="animation:none;opacity:1;transform:none">'+
-      /* 沒填第一欄也要留這一行的高度，否則那一格的名字會整個往上跑，
-         跟同一列的其他人對不齊 */
+    let st;
+    if(an)                              st='animation-delay:'+(i*gap)+'ms';
+    else if(r.wid&&r.wid===STG.newWid)  st='animation-delay:0ms';   /* 重抽剛換上的那一位 */
+    else                                st='animation:none;opacity:1;transform:none';
+    return '<div class="ltone'+(r.voided?' gone':'')+'" style="'+st+'">'+
+      /* 沒填第一欄也要留這一行的高度，否則那一格的名字會整個往上跑 */
       '<div class="ltsec" style="font-size:'+
-        ltCellFont(nm.b||'\u3000',base*0.42,cellW).toFixed(2)+'vw">'+
+        ltCellFont(nm.b||'　',base*0.42,cellW).toFixed(2)+'vw">'+
         (nm.b?esc(nm.b):'&nbsp;')+'</div>'+
       '<div class="ltname" style="font-size:'+fz.toFixed(2)+'vw">'+esc(nm.a)+'</div>'+
+      (r.wid&&!r.voided?'<div class="ltact">'+
+        '<button onclick="stageRedraw('+r.wid+')">重抽</button>'+
+        '<button onclick="stageVoid('+r.wid+')">作廢</button></div>':'')+
+      (r.voided?'<div class="ltsec">已作廢</div>':'')+
     '</div>';
   }).join('');
+  let pg='';
+  if(tp>1){
+    const btns=[];
+    for(let i=0;i<tp;i++){
+      btns.push('<button class="'+(i===STG.popPage?'on':'')+'" onclick="stagePopGo('+i+')">'+(i+1)+'</button>');
+    }
+    pg='<div class="ltpg">'+
+      '<button onclick="stagePopGo('+Math.max(0,STG.popPage-1)+')">‹</button>'+btns.join('')+
+      '<button onclick="stagePopGo('+Math.min(tp-1,STG.popPage+1)+')">›</button>'+
+      '<span class="ltpgn">第 '+(STG.popPage+1)+' / '+tp+' 頁'+
+        (STG.popT?'　·　自動翻頁中':'')+'</span></div>';
+  }
+  const live=rows.filter(function(r){return !r.voided}).length;
   return '<div class="ltov"><div class="ltovbox">'+
     '<div class="ltovhead"><b>'+esc(p?p.name:'')+'</b>'+
-      '<span>本輪 '+n+' 位</span></div>'+
+      '<span>本輪 '+live+' 位'+(rows.length>live?'　·　作廢 '+(rows.length-live)+' 位':'')+'</span>'+
+      '<span style="flex:1"></span>'+
+      '<button class="ltbtn" onclick="stageOvClose()">關閉</button></div>'+
     '<div class="ltlist" style="flex:1;min-height:0;align-content:center;'+
       '--ltfs:'+base.toFixed(2)+'vw;--ltcols:'+cols+'">'+cards+'</div>'+
+    /* 池子不足、重抽無人可補這類提醒，背景被遮住看不到，搬到彈窗裡 */
+    (STG.msg?'<div class="ltmsg" style="text-align:center">'+esc(STG.msg)+'</div>':'')+
+    pg+
     '<div class="ltovfoot">按 ESC 關閉</div></div></div>';
 }
 
@@ -8953,7 +9098,7 @@ function stagePick(v){
   STG.msg='';STG.page=0;stagePageStop();
   /* 6w：切獎項代表上一個已經頒完，畫面上的落定與名單要收掉。
      資料庫紀錄不動，按 W 仍然看得到該獎項的完整名單。 */
-  STG.landed=null;STG.ovRows=null;STG.show=null;
+  STG.landed=null;STG.ovRows=null;STG.show=null;STG.pop=null;stagePopStop();
   render();
 }
 function stageNum(v){STG.n=Math.max(1,parseInt(v,10)||1)}
@@ -9068,6 +9213,15 @@ function ltCellFont(txt, base, cellW){
   return Math.max(0.9, Math.min(base, fit));
 }
 
+/* 6x-4：拉霸的字級。
+   拉霸的名字不換行（.ltrname 是 nowrap），所以要看「整串」的寬度，
+   不能像名單格子那樣只看最長的那一段 —— 不然長英文名字會衝出畫面。 */
+const LTROLL=7.5;     /* vw，＝原本抽 1 位的大小。Neal 選的 A 案 */
+function ltRollFont(txt, base, cellW){
+  const fit=cellW/(ltW(txt)*1.06);
+  return Math.max(0.9, Math.min(base, fit));
+}
+
 function ltW(str){
   let w=0;
   const t=String(str==null?'':str);
@@ -9137,13 +9291,13 @@ function stageRoll(pool, ms, base, cellW){
          用固定字級的話，滾到長名字那一瞬間會衝出格子。 */
       if(a){
         a.textContent=nm.a;
-        if(base&&cellW)a.style.fontSize=ltCellFont(nm.a,base,cellW).toFixed(2)+'vw';
+        if(base&&cellW)a.style.fontSize=ltRollFont(nm.a,base,cellW).toFixed(2)+'vw';
       }
       if(b){
         b.textContent=nm.b||'';
         if(base&&cellW)b.style.fontSize=
-          Math.min(ltCellFont(nm.a,base,cellW)*0.42,
-                   ltCellFont(nm.b||'',base*0.42,cellW)).toFixed(2)+'vw';
+          Math.min(ltRollFont(nm.a,base,cellW)*0.42,
+                   ltRollFont(nm.b||'',base*0.42,cellW)).toFixed(2)+'vw';
       }
     }
     function rand(){paint(pool[Math.floor(Math.random()*pool.length)])}
@@ -9224,6 +9378,7 @@ async function stageDraw(){
     await sb.from('lottery_prizes').update({total:nt}).eq('id',p.id);
   }
 
+  STG.pop=null;stagePopStop();
   STG.busy=true;STG.msg='';STG.all=false;stagePageStop();render();
 
   const t0=Date.now();
@@ -9257,25 +9412,16 @@ async function stageDraw(){
   /* 滾動時也不清空，前面抽出的名字要留在畫面上 */
   render();
   const rollMs=(ev()||{}).stage_roll;
-  /* 一次抽出是整畫面滾動，格寬幾乎是整個舞台；
-     一個一個抽是接在名單後面的一格，尺寸要跟那一頁的格子一致。 */
-  const oneM=(p2.draw_mode==='one');
-  const nCell=oneM?(STG.rows.length+1):STG.n;
-  const rCols=oneM?ltCols(Math.min(nCell,LTPAGE)):1;
-  /* 6w：素材模式的底部那一條字級是固定的（5vh），
-     不能讓 stageRoll 每換一個名字就改一次 —— base 與 cellW 傳 0，
-     那支函式裡的 if(base&&cellW) 就會跳過字級計算。
-     動畫模式沒有可畫的格子（那一條是隱藏的），
-     stageRoll 的 paint() 找不到 ltrA／ltrB 會自己跳過，
-     所以這裡只是借它的計時器等動畫播完。 */
+  /* 6x-4：兩種版面、兩種抽法，拉霸一律整個畫面、固定大字（LTROLL），
+     長名字由 stageRoll 每換一個名字自動縮。格寬 90vw ＝ 幾乎整個舞台。
+     動畫模式沒有可畫的格子，stageRoll 的 paint() 找不到 ltrA／ltrB 會自己跳過，
+     那裡只是借它的計時器等動畫播完。 */
   const sm=stageMode(ev());
   const waitMs=(sm==='anim')
     ? (((ev()||{}).stage_anim_ms==null)?4000:ev().stage_anim_ms)
     : (rollMs==null?2500:rollMs);
   if(sm==='anim')stagePlayAnim();
-  const roll=stageRoll(pool,waitMs,
-    sm!=='none'?0:(parseFloat(ltFont(Math.min(nCell,LTPAGE)))||3.4),
-    sm!=='none'?0:(oneM?ltCellW(rCols):90));
+  const roll=stageRoll(pool,waitMs,LTROLL,90);
 
   const r=await sb.rpc('lottery_draw',{p_prize_id:p.id,p_count:want,p_pool:pool});
   if(r.error){roll.abort=true;STG.busy=false;STG.roll=false;STG.msg='抽選失敗，請重試';
@@ -9320,22 +9466,14 @@ async function stageDraw(){
   log('抽獎：'+p.name+' 抽出 '+ids.length+' 位',
       '池子 '+pool.length+' 人　重撈耗時 '+ms+' ms'+(d.short?'（池子不足，短少）':''));
 
-  /* 6w：素材模式的揭曉。
-     單位＋圖片 → 滾動停在那一位身上，名字留在底部那一條，不彈視窗
-     其餘（多位，或動畫模式）→ 彈出本輪名單
-     ⚠️ 素材模式不呼叫 stagePageAuto()：名單在 overlay 裡，
-        底下那條沒有頁碼可翻，叫了只會讓計時器空轉。 */
-  const sm2=stageMode(ev());
-  if(sm2!=='none'){
-    /* 不分單位或多位，一律在中央公布 —— 中央就是揭曉的位置，
-       再彈一層 overlay 等於同一件事講兩次。
-       W 鍵的累計名單（ovRows）不受影響。 */
-    /* 存起始索引：fresh 是接在 STG.rows 最後面的那幾筆 */
-    STG.landed=null;STG.ovRows=null;STG.show=STG.rows.length-fresh.length;
-    render();return;
-  }
-  render();
-  if(p.draw_mode!=='one')stagePageAuto();
+  /* 6x-3：揭曉一律用彈窗，有素材、沒素材兩種版面都一樣（Neal 2026-11-23 定）。
+     ・彈窗從本輪第一位開始列：一個一個抽時本輪就只有剛抽到的那一位
+     ・背景不再播浮出動畫、不再自動翻頁 —— 名單在彈窗裡浮出與翻頁，背景同時再做一次是白工
+     ・素材模式中央回到獎項資訊（show 不再使用），關掉彈窗就是待抽畫面
+     ・一個都沒抽到（池子空）就不開彈窗，否則空白鍵會被擋住、現場以為當機 */
+  STG.anim=false;STG.landed=null;STG.show=null;
+  if(!fresh.length){render();return}
+  stagePopOpen(STG.rows.length-fresh.length);
 }
 
 async function stageRedraw(wid){
@@ -9347,7 +9485,7 @@ async function stageRedraw(wid){
     '這一位會被標記作廢，並立刻補抽一位替上。\n'+
     '⚠️ 他不會回到抽獎池，後續一般獎項也抽不到他。'))return;
   const reason=prompt('作廢原因（可留空，會寫進紀錄）：','人不在場');
-  STG.busy=true;STG.all=false;stagePageStop();
+  STG.busy=true;STG.all=false;stagePageStop();stagePopStop();
 
   /* 重抽也要滾動，全場正在看那一格。
      ⚠️ 只在那一格上滾，不切成整畫面的滾動狀態 ——
@@ -9357,9 +9495,12 @@ async function stageRedraw(wid){
 
   const rollMs=(ev()||{}).stage_roll;
   /* 重抽是就地換那一格，尺寸就是目前這一頁的格子 */
-  const rCols=ltCols(Math.min(STG.rows.length,LTPAGE));
+  /* 6x-3：彈窗開著時，格子大小看的是彈窗那一頁 */
+  const rN=Math.min(STG.pop!==null
+    ?(stagePopRows().length-STG.popPage*LTPAGE):STG.rows.length,LTPAGE);
+  const rCols=ltCols(rN);
   const roll=stageRoll(lotPool(p),(rollMs==null?2500:rollMs),
-    parseFloat(ltFont(Math.min(STG.rows.length,LTPAGE)))||3.4,
+    parseFloat(ltFont(rN))||3.4,
     ltCellW(rCols));
 
   const r=await sb.rpc('lottery_redraw',{p_winner_id:wid,p_pool:lotPool(p),p_reason:reason||null});
@@ -9427,6 +9568,7 @@ function stageFull(){
    大螢幕上要的是「這一個獎到底有誰」。 */
 function stageAllOpen(){
   const p=stagePrize();if(!p)return;
+  STG.pop=null;stagePopStop();
   STG.all=true;stagePageStop();render();
 }
 function stageAllClose(){STG.all=false;render()}
@@ -9489,7 +9631,9 @@ function renderStage(){
     /* 一個一個抽的滾動格接在名單後面，當成多出來的一格。
        整畫面切成滾動容器的話，前面已經抽出的人會整批消失、滾完再冒出來，
        現場看起來像前面那幾位被作廢重抽了。 */
-    const oneRoll=(STG.roll&&p.draw_mode==='one');
+    /* 6x-4：一個一個抽也改成整個畫面拉霸（Neal 定），不再接在名單後面。
+       代價是拉霸那幾秒前面的得獎者會暫時收起來，關掉彈窗後才回來。 */
+    const oneRoll=false;
     const rowsAll=oneRoll?STG.rows.concat([{__roll:1}]):STG.rows;
 
     /* 超過一頁就切頁。頁內索引用來算浮出延遲，
@@ -9515,7 +9659,7 @@ function renderStage(){
       /* 這一格正在重抽：畫成滾動容器，用跟整批抽選同一組 id，
          stageRoll 直接改 textContent，不必再寫一份滾動邏輯。
          同時只會有一格在滾，id 不會重複。 */
-      if(r.wid&&r.wid===STG.rollWid){
+      if(r.wid&&r.wid===STG.rollWid&&STG.pop===null){
         return '<div class="ltone ltrolling" style="animation:none;opacity:1;transform:none">'+
           '<div class="ltrsec ltsec" id="ltrB">&nbsp;</div>'+
           '<div class="ltrname ltname" id="ltrA">&nbsp;</div></div>';
@@ -9545,10 +9689,11 @@ function renderStage(){
        每一頁的高度不一樣（有些名字會換兩行），
        整塊在 ltmain 裡置中的話，頁碼會跟著上下跑 —— 現場看起來像在跳。 */
     let mid, pgHtml='';
-    if(STG.roll&&p.draw_mode!=='one'){
-      /* 一次抽出：整畫面滾動。字級固定用「抽幾位」去算，不是用已經出來幾位，
-         不然滾完切到名單時字會忽然縮一階，看起來像閃了一下。 */
-      const rfs=ltFont(STG.n);
+    if(STG.roll&&!STG.rollWid){
+      /* 整畫面滾動（6x-4：兩種抽法都是）。字級固定 LTROLL，不再看抽幾位 ——
+         揭曉改成彈窗之後，拉霸停下不會原地變成名單，不必跟名單字級一致。
+         ⚠️ 重抽（rollWid）是在彈窗那一格裡滾，不切整畫面。 */
+      const rfs=LTROLL+'vw';
       mid='<div class="ltroll">'+
         '<div class="ltrsec" id="ltrB" style="font-size:calc('+rfs+' * .42)">&nbsp;</div>'+
         '<div class="ltrname" id="ltrA" style="font-size:'+rfs+'">&nbsp;</div>'+
@@ -9631,6 +9776,7 @@ function renderStage(){
     }
   }
 
+  const ovHtml=renderStageOv();     /* 6x-3：要在下一行清掉 newWid 之前組好 */
   STG.anim=false;STG.newWid=null;   /* 字串已經組好，清掉不影響這一次的輸出 */
   const nAll=p?LOTW.filter(w=>w.prize_id===p.id).length:0;
   /* 色系。讀不到就用金色 —— SQL 還沒跑的時候 stage_theme 是 undefined，
@@ -9657,7 +9803,7 @@ function renderStage(){
         (STG.busy?'抽選中…':(STG.started?'開始抽獎':'進入抽獎'))+'</button>':'')+
     '</div>'+
     (STG.all?renderStageAll():'')+
-    renderStageOv()+
+    ovHtml+
     renderStagePick()+
     renderStageKeys()+
   '</div>';
@@ -9947,7 +10093,7 @@ async function ticketAssign(btn){
 /* 代碼職能：一組代碼只做一件事，不做複選。
    現場人員進場看到什麼就是什麼，不必切換模式，
    也不會發生「報到掃完又被當成兌換掃一次」這種誤觸。 */
-const ROLES={checkin:'報到核銷',redeem:'兌換核銷',lottery:'紙本抽獎登錄'};
+const ROLES={checkin:'報到核銷',redeem:'兌換核銷',lottery:'紙本抽獎登錄',kiosk:'自助報到機'};
 
 /* 產生代碼時讀批次區那個下拉。單獨產生也共用同一個值，
    不另外跳一次詢問視窗 —— 現場最常見的是一次產一批同職能的 */
@@ -10064,7 +10210,7 @@ function copyText(t,btn){
 /* 分享給工作人員的說明。刻意不含代碼 —— 代碼在準備階段當面輸入，不進 LINE */
 /* 職能決定要開哪一個入口。
    兌換仍然是核銷頁（同一頁依職能換模式），只有紙本抽獎登錄是另一個入口。 */
-function roleView(r){return r==='lottery'?'paper':'checkin'}
+function roleView(r){return r==='lottery'?'paper':(r==='kiosk'?'kiosk':'checkin')}
 
 function shareText(){
   /* ⚠️ 一律用中性入口 ?view=go，一條連結通吃三種職能。
@@ -10104,7 +10250,7 @@ function pgCodes(){
       '<button class="btn sec sm" onclick="copyText(\''+esc(c.code)+'\',this)">複製代碼</button> '+
       '<button class="btn b sm" '+(c.active?'':'disabled')+
         ' onclick="newTab(\'?view='+roleView(c.role)+'&code='+esc(c.code)+'\')">'+
-        (c.role==='lottery'?'開啟登錄頁 ↗':'開啟核銷頁 ↗')+'</button> '+
+        (c.role==='lottery'?'開啟登錄頁 ↗':(c.role==='kiosk'?'開啟自助報到 ↗':'開啟核銷頁 ↗'))+'</button> '+
       '<button class="btn sec sm" onclick="showAudit(\''+esc(c.label).replace(/'/g,"&#39;")+'\')">稽核</button> '+
       '<button class="btn sec sm" onclick="toggleCode('+c.id+','+(!c.active)+')">'+(c.active?'停用':'重新啟用')+'</button> '+
       '<button class="btn d sm" '+(c.active?'disabled title="請先停用才能刪除"':'')+
@@ -10133,11 +10279,16 @@ function pgCodes(){
         '<select id="batchRole">'+
           '<option value="checkin">報到核銷</option>'+
           '<option value="redeem">兌換核銷</option>'+
-          '<option value="lottery">紙本抽獎登錄</option></select></label>'+
+          '<option value="lottery">紙本抽獎登錄</option>'+
+          '<option value="kiosk">自助報到機</option></select></label>'+
       '<textarea id="batchNames" rows="6" style="width:100%;box-sizing:border-box" '+
         'placeholder="王小明&#10;李大華&#10;陳美玲"></textarea>'+
       '<p style="margin-top:10px"><button class="btn" onclick="addCodesBatch()">批次產生</button> '+
       '<button class="btn sec" onclick="addCode()">＋ 單獨產生一組</button></p></div>'+
+    '<div class="info"><b>自助報到機</b>'+
+    '一台機器一組代碼，標註建議寫「自助 1 號」，名單上「核銷人員」就會顯示這個名字。'+
+    '自助機只能用賓客自己的 QR 報到，不能搜尋、不能新增、不能復原，'+
+    '沒帶 QR 或有狀況的人請引導到人工報到台。</div>'+
     '<div class="info"><b>「裝置設定」欄怎麼看</b>'+
     '工作人員第一次在自己手機輸入代碼成功後，這裡會變成「已設定」。'+
     '準備階段掃一眼就知道誰還沒設定好，不用一個一個問。</div>'+
@@ -10216,7 +10367,9 @@ function gateEnter(){
   if(!v){alert('請輸入代碼');return}
   CKCODE=v;CKMSG='';CKGATE=false;
   /* 代碼輸入畫面兩邊共用，進場之後才分流 */
-  if(VIEW==='paper')bootPaper(true);else bootCheckin(true);
+  if(VIEW==='paper')bootPaper(true);
+  else if(VIEW==='kiosk')bootKiosk(true);
+  else bootCheckin(true);
 }
 function ckSwitchUser(){
   if(QUEUE.length&&!confirm('還有 '+QUEUE.length+' 筆尚未補送！\n\n'+
@@ -10254,7 +10407,7 @@ async function bootCheckin(fromGate){
      lottery 掉進 else 變成 checkin —— 紙本抽獎的代碼進來會被當成報到台，
      畫面全是報到核銷的介面，但按下去會被伺服器以 wrong_role 擋掉。
      認不得的值才退回 checkin。 */
-  const ROLE_OK=['checkin','redeem','lottery'];
+  const ROLE_OK=['checkin','redeem','lottery','kiosk'];
   try{localStorage.setItem(CKKEY,CKCODE)}catch(_){}
   CODE={code:CKCODE,label:o.label,active:true};
   CKROLE=(ROLE_OK.indexOf(o.role)>=0)?o.role:'checkin';
@@ -10264,6 +10417,16 @@ async function bootCheckin(fromGate){
      roleView() 已經知道哪個職能該走哪個入口：
      lottery → ?view=paper，其餘 → ?view=checkin（redeem 與 checkin 共用，刻意的）。 */
   const want=roleView(CKROLE);
+
+  /* 6x：自助報到機走自己的頁，不載名單。
+     從中性入口（?view=go）或自助頁本身進來的，直接交給 bootKiosk，
+     並把剛剛 open 的結果傳過去，不必再問一次伺服器。
+     從 ?view=checkin 進來的，照下方「入口與職能不符」處理。 */
+  if(want==='kiosk'&&(VIEW==='go'||VIEW==='kiosk')){
+    goSwitch('kiosk');
+    log('中性入口分流：'+CODE.label,'職能 kiosk → ?view=kiosk');
+    bootKiosk(true,o);return;
+  }
 
   /* 中性入口：不報錯，直接靜默切到對的頁（Neal 指定）。
      核銷頁本身有職能標籤，真的拿錯代碼的人看得到，退出重輸即可 ——
@@ -10278,7 +10441,7 @@ async function bootCheckin(fromGate){
     }
     log('中性入口分流：'+CODE.label,'職能 '+CKROLE+' → ?view=checkin');
   }else if(VIEW!==want){
-    const RN={checkin:'報到核銷',redeem:'兌換發放',lottery:'紙本抽獎登錄'};
+    const RN={checkin:'報到核銷',redeem:'兌換發放',lottery:'紙本抽獎登錄',kiosk:'自助報到機'};
     CKERR='這組代碼是「'+(RN[CKROLE]||CKROLE)+'」用的，這個頁面是「'+
           (RN[VIEW==='paper'?'lottery':'checkin'])+'」。\n\n'+
           '請改用這個網址：'+baseUrl()+'?view='+want+'&code='+CKCODE;
@@ -10922,6 +11085,161 @@ function ckShowQR(id){
     '<div class="warn"><b>顯示 QR 等於交出專屬連結</b>必須先核對第二項資訊才能顯示。</div>'+
     '<div class="foot"><button class="btn sec" onclick="closeModal(this)">關閉</button></div>');
   log('核銷頁顯示 QR：'+g.name,'唯讀，未寫入任何資料表');
+}
+/* =========================================================
+   自助報到機　?view=kiosk（6x）
+
+   賓客自己拿 QR 對著 2D 掃碼槍，畫面大字顯示「歡迎 ○○○　第 N 桌」，
+   3 秒後自動回待機。有狀況（已報到、查無此人、尚未核准）一律請他去人工台。
+
+   ⚠️ 這台刻意不載入名單：機器擺在入口沒人看著，名單不存在本機就不怕個資外流。
+      伺服器那一端也只開 open 與 kiosk_checkin 兩個動作，見 checkin-ops。
+      代價是斷網時這台不能用 —— 斷網就請賓客改走人工台。
+
+   掃碼槍的三個細節：
+   ① 掃碼槍等同鍵盤：把內容「打」進有游標的輸入框再按 Enter。
+      所以輸入框要一直拿著焦點 —— 每秒檢查一次，點到畫面任何地方也會拉回來。
+   ② 輸入框用 type="password"：Windows 開著注音輸入法時，掃碼槍打出來的字會被輸入法吃掉，
+      密碼框會強制關掉輸入法。inputmode="none" 讓平板不要跳出螢幕鍵盤擋住畫面。
+   ③ 有些掃碼槍的結尾是 Tab 不是 Enter，兩種都收。大小寫一律轉小寫（Caps Lock 開著也能用）。
+
+   切換畫面只換 #ksbody，輸入框本身不重建，掃到一半不會斷。
+   ========================================================= */
+let KS={state:'idle',data:null,timer:0,busy:false,next:'',last:null};
+const KS_OK_MS=3000, KS_WARN_MS=5000;
+let KSFOCUS=0;
+
+async function bootKiosk(fromGate,pre){
+  if(!fromGate){
+    CKCODE=(qp('code')||'').trim()||(function(){try{return localStorage.getItem(CKKEY)||''}catch(_){return ''}})();
+  }
+  if(!CKCODE){CKGATE=true;LOADING=false;render();return}
+  CKGATE=false;LOADING=true;CKERR=null;CODE=null;render();
+  const o=pre||await ops('open');
+  if(checkGate(o))return;
+  if(o.err||o.error){CKERR=friendlyErr(o.err);LOADING=false;render();return}
+  if(o.role!=='kiosk'){
+    CKERR='這組代碼是「'+(ROLES[o.role]||'報到核銷')+'」用的，這個頁面是「自助報到機」。\n\n'+
+          '請按下方按鈕，改輸入自助報到機的代碼。';
+    LOADING=false;render();return;
+  }
+  try{localStorage.setItem(CKKEY,CKCODE)}catch(_){}
+  CODE={code:CKCODE,label:o.label,active:true};
+  CKROLE='kiosk';EVENTS=[o.event];EVID=o.event.id;
+  clearTimeout(KS.timer);
+  KS={state:'idle',data:null,timer:0,busy:false,next:'',last:null};
+  LOADING=false;
+  log('進入自助報到機：'+CODE.label,'這台不載入名單，只能用賓客自己的 QR 報到');
+  ksKeepFocus();
+  render();
+}
+function ksFocus(){
+  if(VIEW!=='kiosk')return;
+  const i=document.getElementById('ksinput');
+  if(i&&document.activeElement!==i)i.focus();
+}
+function ksKeepFocus(){
+  if(KSFOCUS)return;
+  KSFOCUS=setInterval(ksFocus,1000);
+  document.addEventListener('pointerdown',function(){setTimeout(ksFocus,0)});
+}
+function ksKey(e,el){
+  if(e.key==='Enter'||(e.key==='Tab'&&el.value)){
+    e.preventDefault();
+    const v=el.value;el.value='';
+    if(v.trim())ksScan(v);
+  }
+}
+async function ksScan(v){
+  /* 上一筆還在等伺服器時，下一位已經掃了：先記著，處理完立刻接著做 */
+  if(KS.busy){KS.next=v;return}
+  let tk=extractToken(String(v).trim().toLowerCase());
+  if(!tk){
+    ksShow('warn',{t:'讀不到報到資料',s:'請改用報到通知信或個人資訊頁上的 QR Code\n或至人工服務台協助辦理'});
+    return;
+  }
+  /* 同一張 QR 15 秒內又掃一次（本人怕沒掃到再掃一次），直接再顯示一次歡迎，
+     不要跳「您已完成報到」把人嚇到 */
+  if(KS.last&&KS.last.tk===tk&&Date.now()-KS.last.at<15000){ksShow('ok',KS.last.g);return}
+
+  KS.busy=true;ksShow('busy',null);
+  const r=await ops('kiosk_checkin',{token:tk});
+  KS.busy=false;
+  if(checkGate(r))return;
+  if(r.err&&/wrong_role/.test(r.err)){
+    gateFail('這組代碼的職能已在後台被改掉，請重新輸入自助報到機的代碼');return;
+  }
+  if(r.offline){
+    ksShow('warn',{t:'系統連線中斷',s:'請至人工服務台辦理報到'});
+    log('自助報到：連不上伺服器',String(r.err||''),true);
+  }else if(r.err||r.error){
+    ksShow('warn',{t:'系統忙碌中',s:'請至人工服務台辦理報到'});
+    log('自助報到失敗',friendlyErr(r.err||JSON.stringify(r)),true);
+  }else if(r.ok){
+    KS.last={tk:tk,at:Date.now(),g:r.guest||{}};
+    ksShow('ok',r.guest||{});
+  }else if(r.reason==='already'){
+    ksShow('warn',{t:'您已完成報到',s:(r.at?'報到時間 '+fmtTime(r.at)+'\n':'')+'如有疑問請洽人工服務台'});
+  }else{
+    /* not_found / status（尚未核准、被退回）/ bad_token：
+       不在畫面上講原因 —— 旁邊排隊的人都看得到，交給服務台當面處理 */
+    ksShow('warn',{t:'請至人工服務台協助辦理',s:'這張 QR Code 目前無法自助報到'});
+  }
+  if(KS.next){const n=KS.next;KS.next='';ksScan(n)}
+}
+function ksShow(state,data){
+  clearTimeout(KS.timer);
+  KS.state=state;KS.data=data;
+  ksPaint();
+  if(state==='ok'||state==='warn'){
+    KS.timer=setTimeout(function(){KS.state='idle';KS.data=null;ksPaint()},
+                        state==='ok'?KS_OK_MS:KS_WARN_MS);
+  }
+}
+function ksPaint(){
+  const b=document.getElementById('ksbody');
+  if(b)b.innerHTML=ksBodyHtml();else render();
+}
+function ksExit(){
+  if(!confirm('結束自助報到機？\n\n這台會忘記代碼，要重新輸入才能再開。'))return;
+  clearTimeout(KS.timer);
+  gateFail('');
+}
+function ksBodyHtml(){
+  const s=KS.state, d=KS.data||{};
+  if(s==='ok'){
+    return '<div class="ksbox ok"><div class="kst">歡迎光臨</div>'+
+      '<div class="ksname">'+esc(d.name||'')+'</div>'+
+      (d.table_no?'<div class="kstable">第 <b>'+esc(String(d.table_no))+'</b> 桌</div>':'')+
+      '<div class="kss">報到完成</div></div>';
+  }
+  if(s==='warn'){
+    return '<div class="ksbox warn"><div class="ksname sm">'+esc(d.t||'')+'</div>'+
+      '<div class="kss">'+esc(d.s||'')+'</div></div>';
+  }
+  if(s==='busy')return '<div class="ksbox idle"><div class="ksname sm">處理中…</div></div>';
+  return '<div class="ksbox idle">'+
+    '<div class="ksname sm">請將 QR Code 對準掃碼器</div>'+
+    '<div class="kss">QR Code 在報到通知信或個人資訊頁</div></div>';
+}
+function renderKiosk(){
+  if(CKGATE)return renderGate();
+  if(LOADING)return '<div class="ck"><p class="note">讀取中…</p></div>';
+  if(!CODE){
+    return '<div class="ck"><div class="big bad"><b>無法啟動自助報到機</b>'+
+      '<small>代碼無效、已停用，或不是自助報到機的代碼</small></div>'+
+      (CKERR?'<p class="note" style="white-space:pre-line;word-break:break-all">'+esc(CKERR)+'</p>':'')+
+      '<button class="btn" onclick="gateFail(\'\')">重新輸入代碼</button></div>';
+  }
+  const e=ev()||{name:''};
+  return '<div class="ks">'+
+    '<div class="kshead"><b>'+esc(e.name)+'</b><span>'+esc(CODE.label)+'</span></div>'+
+    '<div id="ksbody">'+ksBodyHtml()+'</div>'+
+    '<input type="password" id="ksinput" class="ksin" autocomplete="off" inputmode="none" '+
+      'aria-label="掃碼輸入" onkeydown="ksKey(event,this)">'+
+    /* 工作人員要結束自助機：連點兩下底部這行。賓客不會去點它 */
+    '<div class="ksfoot" ondblclick="ksExit()">沒有 QR Code，或畫面請您洽服務台時，請至人工報到台</div>'+
+  '</div>';
 }
 function renderGate(){
   return '<div class="ck gate">'+
@@ -13542,6 +13860,7 @@ else if(VIEW==='me')bootMe();
 else if(VIEW==='stage')bootStage();
 else if(VIEW==='paper')bootPaper();
 else if(VIEW==='pstage')bootPStage();
+else if(VIEW==='kiosk')bootKiosk();
 else bootAuth();
 </script>
 </body>
