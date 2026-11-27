@@ -947,6 +947,17 @@ pre{background:#2C2C2A;color:#EDEBE4;padding:11px 13px;border-radius:6px;font-si
   padding:12px;margin-bottom:14px;font-size:14px}
 .wnres.ok{border-color:#B9DCCB;background:#EEF7F2;color:#0B5C42;font-weight:700}
 @media(min-width:560px){.wngrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* 7a 紙本投影：主標、獎項、編號 */
+.psmt{font-size:3.4vw;font-weight:900;letter-spacing:.08em;color:#fff;text-align:center;line-height:1.15;margin:1.4vh 0 .4vh}
+.psmt.big{font-size:6vw;margin:0}
+.psprize{font-size:2.5vw;font-weight:800;letter-spacing:.06em;color:var(--sg);text-align:center;line-height:1.2;margin-top:1.6vh}
+.psprize.big{font-size:4.8vw;margin-top:0}
+.psno{display:inline-block;font-weight:800;color:#0E0B14;background:var(--sg);border-radius:999px;
+  line-height:1.5;padding:0 .65em;margin-bottom:.3vh}
+.psmtop{position:absolute;left:0;right:0;top:4vh;z-index:3;text-align:center;padding:0 3vw}
+.ltwrap.media .psmt{font-size:6vh;margin:0}
+.ltwrap.media .psprize{font-size:4.6vh;margin-top:0}
+.pssub{font-size:2.4vh;color:#DED9F0;letter-spacing:.1em;margin:.6vh 0 2.2vh;text-align:center}
 </style>
 </head>
 <body>
@@ -3281,7 +3292,7 @@ const SUPABASE_URL = 'https://kdodcjlmqmiifztuhepo.supabase.co';
 /* 版本號只顯示在後台最上面那條黑色列，賓客端看不到。
    ⚠️ 每次升版都要改這一行（6x 之前寫在 <title>，結果 6x、6y 都忘了改，分頁一直顯示 6w，
       而且賓客的報名表單分頁也看得到內部版號 —— 2026-11-27 改成這樣）。 */
-const APP_VER = '6z';
+const APP_VER = '7a';
 /* ⚠️ publishable key 是設計成公開的，寫在前端沒有安全性問題。
    真正的防線是 RLS 政策。
 
@@ -8457,6 +8468,15 @@ function lotStageSet(){
     '<p class="note" style="margin:-6px 0 12px">「開始抽獎」底下那一行小字，例如 LUCKY DRAW 或活動名稱。'+
       '那顆按鈕只在剛打開投影時出現一次，之後每輪結束回到的是「等待抽獎」。</p>'+
 
+    (LOTMODE==='paper'
+      ?'<p style="margin:16px 0 4px"><b>紙本投影主標</b></p>'+
+       '<label class="sw"><input type="checkbox" id="pston"'+(e.ps_title_on===false?'':' checked')+'> 投影畫面顯示主標</label>'+
+       '<label class="f" style="margin-top:8px"><span>主標文字</span>'+
+         '<input type="text" id="pstitle" maxlength="40" placeholder="留白＝用活動名稱（'+esc(e.name||'')+'）" value="'+
+         esc(e.ps_title||'')+'"></label>'+
+       '<p class="note" style="margin:-6px 0 12px">待機時主標放大置中；選了獎項之後在最上面，獎項名稱在名單正上方。'+
+         '儲存後投影端 4 秒內自動更新，不用重開。</p>'
+      :'')+
     '<p style="margin:16px 0 4px"><b>顯示欄位</b></p>'+
     '<p class="note" style="margin:0 0 10px">中獎者在大螢幕上顯示哪兩欄。'+
       '姓名、Email、桌次是系統固定欄位，其餘是這場的自訂欄位。<br>'+
@@ -8563,16 +8583,19 @@ function lotStageSet(){
     let ams=parseInt(m.querySelector('#sanimms').value,10);
     if(isNaN(ams)||ams<500)ams=null;
     if(ams&&ams>20000)ams=20000;
-    const {error}=await sb.from('events').update({
+    /* 7a：紙本才有主標那兩格，電子大螢幕的設定不送這兩欄 */
+    const psx=m.querySelector('#pston')
+      ?{ps_title:(m.querySelector('#pstitle').value.trim()||null),ps_title_on:m.querySelector('#pston').checked}:{};
+    const {error}=await sb.from('events').update(Object.assign({
       stage_f1:f1||null,
       stage_f2:f2||null,
       stage_gap:gap, stage_roll:roll, stage_page:page,
       stage_theme:pal||'gold', stage_sub:sub||null,
       stage_img:uimg||null, stage_anim:uanim||null,
-      stage_anim_ms:(uanim?(ams||4000):null)}).eq('id',EVID);
+      stage_anim_ms:(uanim?(ams||4000):null)},psx)).eq('id',EVID);
     if(error){alert('儲存失敗');
       log('儲存大螢幕設定失敗',
-          error.message+'　（若是 column 不存在，請先執行 sql_6w_大螢幕素材.sql）',true);return}
+          error.message+'　（若是 column 不存在，請先執行 sql_6w_大螢幕素材.sql；紙本主標要 sql_7a_紙本投影主標.sql）',true);return}
     log('更新大螢幕顯示設定',
         '第一欄 '+lotFieldName(f1)+'　第二欄 '+lotFieldName(f2)+
         '　色系 '+pal+'　副標 '+(sub||'（不顯示）')+
@@ -13983,10 +14006,18 @@ async function psOnChange(){
    而且換獎項是換場之間的動作，慢個幾秒沒有人會發現。
    這一輪順便當成連線健檢 —— 撈得到就是通的。 */
 async function psTick(){
+  /* 7a：select('*') 不指名欄位 —— sql_7a 還沒跑時指名 ps_title 會整句報錯，
+     投影端就一直顯示斷線。讀整列，有那兩欄就用，沒有就當預設 */
   const {data,error}=await sb.from('events')
-    .select('paper_prize_id').eq('id',EVID).limit(1);
+    .select('*').eq('id',EVID).limit(1);
   if(error){PS.live=false;psDot();return}
-  const pid=(data&&data[0]&&data[0].paper_prize_id)||null;
+  const d0=(data&&data[0])||{};
+  const pid=d0.paper_prize_id||null;
+  const e0=ev();
+  let tch=false;
+  if(e0&&(d0.ps_title!==e0.ps_title||d0.ps_title_on!==e0.ps_title_on)){
+    e0.ps_title=d0.ps_title;e0.ps_title_on=d0.ps_title_on;tch=true;
+  }
   if(pid!==PS.pid){
     PS.pid=pid;
     const rows=await psRows(pid);
@@ -13995,7 +14026,27 @@ async function psTick(){
     PS.anim=true;                 /* 換獎項＝整批重新浮出一次 */
     render();return;
   }
+  if(tch){render();return}
   psDot();
+}
+
+/* 7a：主標文字。關掉回空字串；沒填用活動名稱。
+   ps_title_on 是 undefined（SQL 還沒跑）時當作開 */
+function psMainTitle(e){
+  if(!e||e.ps_title_on===false)return '';
+  return String(e.ps_title||'').trim()||String(e.name||'');
+}
+/* 7a：編號只給有效的人，作廢的不給號、後面往前補（Neal 定）——
+   台上唸到第幾號就是第幾位。跨頁接續，所以要用整份 PS.rows 算，不能用這一頁 */
+function psNums(){
+  const o={};let n=0;
+  PS.rows.forEach(function(r){if(!r.voided){n++;o[r.wid]=n}});
+  return o;
+}
+function psNoHtml(r,NO,base){
+  if(r.voided||!NO[r.wid])return '';
+  const fs=Math.max(0.9,(base||3.4)*0.36).toFixed(2);
+  return '<div><span class="psno" style="font-size:'+fs+'vw">'+String(NO[r.wid]).padStart(2,'0')+'</span></div>';
 }
 
 function renderPStage(){
@@ -14022,11 +14073,13 @@ function renderPStage(){
     /* 待機：只放活動名稱。投影幕上不該出現操作說明，全場都看得到。
        有圖就鋪滿當背景，沒放圖維持原本的黑底（Neal 指定）—— 
        投影幕在開場前就會亮著，有圖的話那段時間不會是一片黑。 */
+    /* 7a：待機放大大的主標（Neal 定）。原本只有一行小灰字，投影出去很像還沒開。
+       主標關掉的話就只剩底圖或黑底 —— 那是使用者自己選的 */
+    const mt=psMainTitle(e);
     body=psimg
       ? ('<div class="ltmedia full"><img src="'+esc(psimg)+'" alt=""></div>'+
-         '<div class="ltcenter"><div class="ltcinfo">'+
-           '<div class="t ltink">'+esc(e.name)+'</div></div></div>')
-      : '<div class="ltmain"><div class="ltempty">'+esc(e.name)+'</div></div>';
+         (mt?'<div class="ltcenter"><div class="ltcinfo"><div class="t ltink">'+esc(mt)+'</div></div></div>':''))
+      : '<div class="ltmain">'+(mt?'<div class="psmt big">'+esc(mt)+'</div>':'')+'</div>';
   }else{
     const rows=PS.rows;
     let mid;
@@ -14043,6 +14096,7 @@ function renderPStage(){
       const cellW=ltCellW(cols);
       const fs=base.toFixed(2)+'vw';
       const an=PS.anim;
+      const NO=psNums();
       const list=view.map((r,i)=>{
         const nm=lotShow(r.gid);
         /* 只有剛登錄的那一位帶動畫。整頁重繪時如果全部重播，
@@ -14052,6 +14106,7 @@ function renderPStage(){
         else if(r.wid===PS.newWid)   st='animation-delay:0ms';
         else                         st='animation:none;opacity:1;transform:none';
         return '<div class="ltone'+(r.voided?' gone':'')+'" style="'+st+'">'+
+          psNoHtml(r,NO,base)+
           /* 沒填小字也要留這一行的高度，否則那一格的名字會往上跑、跟同列對不齊 */
           '<div class="ltsec" style="font-size:'+
             ltCellFont(nm.b||'\u3000',base*0.42,cellW).toFixed(2)+'vw">'+
@@ -14084,22 +14139,32 @@ function renderPStage(){
       /* 素材模式：上緣完全淨空，獎項資訊與名單共用中央那一個位置。
          還沒登錄任何人時中央顯示獎項資訊，登錄之後換成名單 ——
          跟電子大螢幕「畫面上同時只有一件事」的原則一致。 */
+      /* 7a：主標固定在上緣；獎項名稱還沒登錄時放中央大字，登錄之後縮成名單正上方那一行 */
+      const mt=psMainTitle(e);
+      const sub=(p.note?esc(p.note)+'　·　':'')+
+            '名額 '+p.total+' 位　·　已公布 '+rows.filter(r=>!r.voided).length+' 位';
       const psinfo='<div class="ltcinfo">'+
-          '<div class="t ltink">'+esc(p.name)+'</div>'+
-          '<div class="s ltink">'+(p.note?esc(p.note)+'　·　':'')+
-            '名額 '+p.total+' 位　·　已公布 '+rows.filter(r=>!r.voided).length+' 位</div>'+
+          '<div class="t ltink" style="color:var(--sg-hi)">'+esc(p.name)+'</div>'+
+          '<div class="s ltink">'+sub+'</div>'+
         '</div>';
+      const psline='<div class="psprize ltink">'+esc(p.name)+'</div><div class="pssub ltink">'+sub+'</div>';
       body='<div class="ltmedia full"><img src="'+esc(psimg)+'" alt=""></div>'+
-        '<div class="ltcenter">'+(rows.length?mid:psinfo)+
+        (mt?'<div class="psmtop"><div class="psmt ltink">'+esc(mt)+'</div></div>':'')+
+        '<div class="ltcenter"'+(mt?' style="padding-top:12vh"':'')+'>'+(rows.length?psline+mid:psinfo)+
           (pgHtml?'<div class="ltpgmid">'+pgHtml+'</div>':'')+'</div>';
     }else{
-    body='<div class="lthead">'+
-        '<div class="lttitle">'+esc(p.name)+'</div>'+
-        '<div class="ltsub">'+(p.note?esc(p.note)+'　·　':'')+
-          '名額 '+p.total+' 位　·　已公布 '+rows.filter(r=>!r.voided).length+' 位</div>'+
-      '</div>'+
-      '<div class="ltmain">'+mid+'</div>'+
-      (pgHtml?'<div class="ltfoot">'+pgHtml+'</div>':'');
+    /* 7a：最上面是主標（可關），獎項名稱移到名單正上方。
+       還沒登錄任何人時，獎項名稱放畫面正中間、字最大 */
+    const mt=psMainTitle(e);
+    const sub=(p.note?esc(p.note)+'　·　':'')+
+          '名額 '+p.total+' 位　·　已公布 '+rows.filter(r=>!r.voided).length+' 位';
+    body=(mt?'<div class="lthead"><div class="psmt">'+esc(mt)+'</div></div>':'')+
+      (rows.length
+        ?'<div class="lthead"><div class="psprize">'+esc(p.name)+'</div><div class="ltsub">'+sub+'</div></div>'+
+         '<div class="ltmain">'+mid+'</div>'+
+         (pgHtml?'<div class="ltfoot">'+pgHtml+'</div>':'')
+        :'<div class="ltmain"><div class="psprize big">'+esc(p.name)+'</div>'+
+         '<div class="ltsub" style="margin-top:1vh">'+sub+'</div></div>');
     }
   }
 
@@ -14124,6 +14189,7 @@ function renderPStage(){
       這邊是登錄一位長一位，所以只有新進來的那一位帶動畫。 */
 function psCenterList(rows,gap,an){
   const n=rows.length;
+  const NO=psNums();
   const seg=stageSeg(n);
   let cols=1;
   for(let i=0;i<seg.length;i++)cols=Math.max(cols,seg[i][1]-seg[i][0]);
@@ -14145,6 +14211,7 @@ function psCenterList(rows,gap,an){
       k++;
       h+='<div class="ltcell psin'+(r.voided?' gone':'')+'" '+
           'style="flex:0 0 '+w+';max-width:'+w+';'+st+'">'+
+        psNoHtml(r,NO,base)+
         '<div class="ltcsec ltink" style="font-size:'+
           ltCellFont(nm.b||'\u3000',base*0.42,cellW).toFixed(2)+'vw">'+
           (nm.b?esc(nm.b):'&nbsp;')+'</div>'+
