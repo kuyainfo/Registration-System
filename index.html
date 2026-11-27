@@ -925,6 +925,28 @@ pre{background:#2C2C2A;color:#EDEBE4;padding:11px 13px;border-radius:6px;font-si
 .ov-big small{display:block;font-weight:400;font-size:12px;opacity:.92}
 .ov-big.lt{background:#fff;color:#3C4454;border:1px solid #D5DAE3}
 .ov-big.lt small{color:var(--mute);opacity:1}
+/* 6z 中獎公告頁（手機為主，一頁到底往下滑） */
+.wn .pubhead small{display:block;color:var(--mute);font-size:13px;margin-bottom:2px}
+.wn .pubhead b{font-size:22px}
+.wnsearch input{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:11px 14px;
+  border:1px solid #D5DAE3;border-radius:10px;background:#fff}
+.wnbar{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;
+  color:var(--mute);margin:10px 2px 14px}
+.wnp{margin-bottom:20px}
+.wnph{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
+  border-bottom:2px solid var(--lotto);padding:4px 2px 6px;margin-bottom:8px}
+.wnph b{font-size:17px;color:var(--lotto)}
+.wnph span{font-size:12.5px;color:var(--mute);flex:none}
+.wnnote{font-size:12.5px;color:var(--mute);margin:-4px 2px 8px}
+.wngrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.wnc{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+.wnc b{display:block;font-size:15.5px;word-break:break-word}
+.wnc small{display:block;font-size:12px;color:var(--mute);word-break:break-word}
+.wnc.hit{border-color:var(--lotto);background:#F3EFFA}
+.wnres{text-align:center;border:1px solid var(--line);background:#fff;border-radius:10px;
+  padding:12px;margin-bottom:14px;font-size:14px}
+.wnres.ok{border-color:#B9DCCB;background:#EEF7F2;color:#0B5C42;font-weight:700}
+@media(min-width:560px){.wngrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -3259,7 +3281,7 @@ const SUPABASE_URL = 'https://kdodcjlmqmiifztuhepo.supabase.co';
 /* 版本號只顯示在後台最上面那條黑色列，賓客端看不到。
    ⚠️ 每次升版都要改這一行（6x 之前寫在 <title>，結果 6x、6y 都忘了改，分頁一直顯示 6w，
       而且賓客的報名表單分頁也看得到內部版號 —— 2026-11-27 改成這樣）。 */
-const APP_VER = '6y';
+const APP_VER = '6z';
 /* ⚠️ publishable key 是設計成公開的，寫在前端沒有安全性問題。
    真正的防線是 RLS 政策。
 
@@ -4865,7 +4887,7 @@ function render(){
   navTrack();
   if(MODAL&&MODAL.sticky!==true)paintModal();
   document.getElementById('bar').style.display=(VIEW?'none':'');
-  document.getElementById('logbox').style.display=(VIEW==='form'||VIEW==='me'||VIEW==='stage'||VIEW==='pstage'||VIEW==='kiosk')?'none':'';
+  document.getElementById('logbox').style.display=(VIEW==='form'||VIEW==='me'||VIEW==='stage'||VIEW==='pstage'||VIEW==='kiosk'||VIEW==='wins')?'none':'';
   document.getElementById('bar').innerHTML=
     '<span class="tag'+(ERR?' off':'')+'">'+(ERR?'連線異常':'已連線')+'</span>'+
     '<code>'+SUPABASE_URL.replace('https://','')+'</code>'+
@@ -4898,6 +4920,7 @@ function render(){
         v.setAttribute('playsinline','');try{v.play()}catch(_){}}
     }
     return}
+  if(VIEW==='wins'){document.getElementById('app').innerHTML=lineBar('zh')+renderWins();return}
   if(VIEW==='kiosk'){document.getElementById('app').innerHTML=renderKiosk();
     const ki=document.getElementById('ksinput');if(ki)ki.focus();
     return}
@@ -4920,6 +4943,7 @@ function render(){
   else if(ROUTE==='mset')  h=pgMSet();
   else if(ROUTE==='mlog')  h=pgMLog();
   else if(ROUTE==='lots')  h=pgLots();
+  else if(ROUTE==='winspub')h=pgWinsPub();
   /* 6y：進到某一場活動之後，左邊加功能列。活動總覽頁、登入頁、讀取中都沒有 */
   if(USER&&!LOADING&&EVID&&ROUTE!=='events'&&ev())
     h='<div class="admwrap">'+sideNav()+'<div class="admmain">'+h+'</div></div>';
@@ -5065,7 +5089,7 @@ const SIDE=[
   {g:'onsite',n:'現場報到與兌換',subs:[
     {k:'codes',n:'工作人員代碼'},{k:'items',n:'兌換品項'}]},
   {g:'lot',n:'抽獎',subs:[
-    {k:'ldraw',n:'電子抽獎'},{k:'lpaper',n:'紙本抽獎'},{k:'tickets',n:'抽獎券號'}]},
+    {k:'ldraw',n:'電子抽獎'},{k:'lpaper',n:'紙本抽獎'},{k:'tickets',n:'抽獎券號'},{k:'wins',n:'中獎公告'}]},
   {sep:1},
   {k:'stats',n:'統計與匯出'}
 ];
@@ -5083,6 +5107,7 @@ function sideKey(){
     case 'codes':  return 'codes';
     case 'items':  return 'items';
     case 'lots':   return LOTMODE==='paper'?'lpaper':'ldraw';
+    case 'winspub':return 'wins';
   }
   return '';
 }
@@ -5125,6 +5150,7 @@ function sideGo(k){
   if(k==='ldraw'||k==='lpaper'){
     LSEL={};LOTMODE=(k==='lpaper'?'paper':'draw');loadLots().then(()=>{ROUTE='lots';render()});return}
   if(k==='tickets'){ticketBox();return}
+  if(k==='wins'){loadLots().then(()=>{ROUTE='winspub';render()});return}
 }
 function sideBadge(t){
   if(t==='pending'){
@@ -5244,6 +5270,8 @@ function pgEvent(){
             '核銷頁 ↗<small>輸入工作人員代碼後使用</small></button>'+
           '<button class="ov-big lt" onclick="copyText(shareText(),this)">'+
             '複製工作人員說明<small>貼到 LINE 群組，不含代碼</small></button>'+
+          '<button class="ov-big lt" style="grid-column:1/-1" onclick="sideGo(\'wins\')">'+
+            '中獎公告 QR<small>一個 QR，大家掃了看全部中獎名單</small></button>'+
         '</div></section>'+
     '</div></div>';
 }
@@ -11519,6 +11547,180 @@ function renderKiosk(){
     '<div class="ksfoot" ondblclick="ksExit()">沒有 QR Code，或畫面請您洽服務台時，請至人工報到台</div>'+
   '</div>';
 }
+/* =========================================================
+   6z：中獎公告頁　?view=wins&k=<16 碼代碼>（Neal 2026-11-27 定）
+
+   一個 QR，大家掃了都看到全部中獎名單。不登入，資料走 Edge Function public-winners。
+   ・一頁到底往下滑，不分頁；依獎項順序，只列有效得獎者；姓名全名
+   ・名字旁的小字沿用大螢幕設定（Email 一律不給，函式端就擋掉了）
+   ・上方搜尋框：打名字直接篩出來
+   ・每 60 秒自動更新。⚠️ 加 0–10 秒亂數：幾千人同時掃 QR，固定 60 秒的話
+     每分鐘整點會同時湧進一波。分頁在背景時不打，切回來時資料舊了才補打一次
+   ・暫時連不上時沿用畫面上的舊資料，不清空 —— 會場網路常常斷斷續續
+   ========================================================= */
+let WN={key:'',data:null,err:'',q:'',t:0,at:0,busy:false};
+function bootWins(){
+  WN.key=(qp('k')||'').trim().toLowerCase();
+  document.title='中獎公告';
+  document.addEventListener('visibilitychange',function(){
+    if(VIEW==='wins'&&!document.hidden&&Date.now()-WN.at>60000)winsFetch(false);
+  });
+  winsFetch(true);
+}
+async function winsFetch(first){
+  clearTimeout(WN.t);WN.t=0;
+  if(!/^[a-z0-9]{16}$/.test(WN.key)){WN.err='notfound';render();return}
+  if(WN.busy)return;
+  WN.busy=true;winsBar();
+  let r;
+  try{r=await sb.functions.invoke('public-winners',{body:{key:WN.key}})}catch(e){r={error:e}}
+  WN.busy=false;
+  if(r.error){
+    let d='';try{d=await r.error.context.text()}catch(_){}
+    if(/not_found/.test(d)){WN.err='notfound';WN.data=null}
+    else if(!WN.data)WN.err='net';
+  }else{WN.err='';WN.data=r.data||{};WN.at=Date.now()}
+  /* 正在搜尋框打字時只換名單那一塊，輸入框不重建，輸入法才不會斷 */
+  const typing=document.activeElement&&document.activeElement.id==='wnq';
+  if(!first&&typing&&document.getElementById('wnlist')){winsPaint();winsBar()}else render();
+  WN.t=setTimeout(function(){WN.t=0;if(!document.hidden)winsFetch(false)},
+                  60000+Math.floor(Math.random()*10000));
+}
+function winsBarHtml(){
+  return '<span>'+(WN.at?'更新於 '+esc(fmtTime(new Date(WN.at).toISOString()))+'　':'')+'每 60 秒自動更新</span>'+
+    '<button class="btn sec sm" onclick="winsFetch(false)"'+(WN.busy?' disabled':'')+'>'+
+      (WN.busy?'更新中…':'重新整理')+'</button>';
+}
+function winsBar(){const b=document.getElementById('wnbar');if(b)b.innerHTML=winsBarHtml()}
+function winsPaint(){const l=document.getElementById('wnlist');if(l)l.innerHTML=winsListHtml()}
+function winsListHtml(){
+  const ps=((WN.data||{}).prizes)||[];
+  if(!ps.length)return '<p class="note" style="text-align:center;margin:30px 0">目前還沒有中獎名單，抽出後會自動出現。</p>';
+  const q=norm(WN.q);
+  let hit=0,h='';
+  ps.forEach(function(p){
+    const items=q?p.items.filter(function(x){return norm(x.a).indexOf(q)>=0||norm(x.b).indexOf(q)>=0}):p.items;
+    if(!items.length)return;
+    hit+=items.length;
+    h+='<section class="wnp"><div class="wnph"><b>'+esc(p.name)+'</b><span>'+p.items.length+' 位</span></div>'+
+      (p.note?'<div class="wnnote">'+esc(p.note)+'</div>':'')+
+      '<div class="wngrid">'+items.map(function(x){
+        return '<div class="wnc'+(q?' hit':'')+'"><b>'+esc(x.a)+'</b>'+(x.b?'<small>'+esc(x.b)+'</small>':'')+'</div>';
+      }).join('')+'</div></section>';
+  });
+  if(q)h=(hit?'<div class="wnres ok">找到 '+hit+' 筆符合「'+esc(WN.q)+'」</div>'
+             :'<div class="wnres">名單上沒有「'+esc(WN.q)+'」<br><small style="color:var(--mute)">名單會持續更新，請稍後再查</small></div>')+h;
+  return h;
+}
+function renderWins(){
+  const d=WN.data;
+  const head=function(nm){return '<div class="pubhead">'+(nm?'<small>'+esc(nm)+'</small>':'')+'<b>中獎公告</b></div>'};
+  if(WN.err==='notfound')return '<div class="pub wn">'+head('')+
+    '<div class="warn"><b>找不到這個公告</b>連結可能已經更新，請重新掃描現場的 QR Code。</div></div>';
+  if(!d)return '<div class="pub wn"><p class="note" style="text-align:center;margin-top:40px">'+
+    (WN.err==='net'?'連線不穩，稍後自動重試…':'讀取中…')+'</p></div>';
+  const nm=(d.event&&d.event.name)||'';
+  if(!d.open)return '<div class="pub wn">'+head(nm)+
+    '<div class="info"><b>尚未公布</b>名單公布後這一頁會自動更新，不用重新掃描。</div>'+
+    '<div id="wnbar" class="wnbar">'+winsBarHtml()+'</div></div>';
+  return '<div class="pub wn">'+head(nm)+
+    '<div class="wnsearch"><input type="search" id="wnq" placeholder="輸入姓名查詢" autocomplete="off" '+
+      'value="'+esc(WN.q)+'" oninput="WN.q=this.value;winsPaint()"></div>'+
+    '<div id="wnbar" class="wnbar">'+winsBarHtml()+'</div>'+
+    '<div id="wnlist">'+winsListHtml()+'</div></div>';
+}
+
+/* ---------- 6z：後台「抽獎 › 中獎公告」 ---------- */
+let WNADM={err:''};
+function winsUrl(e){return baseUrl()+'?view=wins&k='+e.wins_key}
+/* 公告代碼：16 碼，用 crypto 亂數（不用 mkToken 的 Math.random）——
+   這是公開網址裡唯一的鎖，猜得到就看得到別場的名單 */
+function winsKeyGen(){
+  const c='abcdefghijklmnopqrstuvwxyz0123456789';
+  const a=new Uint8Array(16);crypto.getRandomValues(a);
+  return Array.from(a).map(function(x){return c[x%c.length]}).join('');
+}
+/* 第一次進這一頁才產生。條件式更新（is null）：兩個分頁同時打開時，只有先寫入的那個算數 */
+let WNGEN=false;
+async function winsEnsureKey(){
+  const e=ev();if(!e||e.wins_key||WNGEN)return;
+  WNGEN=true;
+  const k=winsKeyGen();
+  const r=await sb.from('events').update({wins_key:k}).eq('id',e.id).is('wins_key',null).select('wins_key');
+  WNGEN=false;
+  if(r.error){WNADM.err=r.error.message;log('產生中獎公告網址失敗',r.error.message,true);render();return}
+  if(r.data&&r.data.length){e.wins_key=r.data[0].wins_key;log('產生中獎公告網址','events.wins_key');render();return}
+  await loadEvents();ROUTE='winspub';render();
+}
+async function winsToggle(on){
+  const e=ev();if(!e)return;
+  if(on&&!confirm('開啟中獎公告？\n\n掃 QR 的人會立刻看到目前所有有效的中獎名單，之後抽出的也會在 60 秒內自動出現。'))return;
+  const {error}=await sb.from('events').update({wins_pub:on}).eq('id',e.id);
+  if(error){alert('切換失敗');log('切換中獎公告失敗',error.message,true);return}
+  e.wins_pub=on;log('中獎公告 → '+(on?'公開':'關閉'),'update events.wins_pub');render();
+}
+async function winsRegen(){
+  const e=ev();if(!e)return;
+  if(!confirm('重新產生公告網址？\n\n舊的 QR Code 與網址會立刻失效，已經印出、放進投影片或貼到群組的都要換掉。'))return;
+  const k=winsKeyGen();
+  const {error}=await sb.from('events').update({wins_key:k}).eq('id',e.id);
+  if(error){alert('產生失敗');log('重新產生中獎公告網址失敗',error.message,true);return}
+  e.wins_key=k;log('重新產生中獎公告網址','舊 QR 已失效');render();
+}
+/* 下載 QR 圖（PNG，1024×1024，四周留白）—— 放投影片、印海報用 */
+function winsQrPng(){
+  const e=ev();if(!e||!e.wins_key)return;
+  const u=URL.createObjectURL(new Blob([qrSvg(winsUrl(e))],{type:'image/svg+xml'}));
+  const img=new Image();
+  img.onload=function(){
+    const c=document.createElement('canvas');c.width=c.height=1024;
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,1024,1024);
+    x.imageSmoothingEnabled=false;x.drawImage(img,64,64,896,896);
+    URL.revokeObjectURL(u);
+    const a=document.createElement('a');a.href=c.toDataURL('image/png');
+    a.download=safeName(e.name)+'_中獎公告QR.png';document.body.appendChild(a);a.click();a.remove();
+  };
+  img.onerror=function(){URL.revokeObjectURL(u);alert('QR 圖片產生失敗')};
+  img.src=u;
+}
+function pgWinsPub(){
+  const e=ev();if(!e)return '';
+  const cr=crumb([['活動總覽頁',"ROUTE='events';EVID=null;render()"],[e.name,"ROUTE='event';render()"],['中獎公告','']]);
+  if(!('wins_key' in e))return '<div class="wrap">'+cr+'<h1>中獎公告</h1>'+
+    '<div class="warn"><b>資料庫還沒準備好</b>請先在 Supabase 執行 <code>sql_6z_中獎公告.sql</code>，再重新整理這一頁。</div></div>';
+  if(!e.wins_key){
+    winsEnsureKey();
+    return '<div class="wrap">'+cr+'<h1>中獎公告</h1>'+
+      (WNADM.err?'<div class="warn"><b>產生公告網址失敗</b>'+esc(WNADM.err)+'</div>':'<p class="note">產生公告網址中…</p>')+'</div>';
+  }
+  const url=winsUrl(e);
+  const act={};LOTS.forEach(function(p){if(p.active)act[p.id]=1});
+  const n=LOTW.filter(function(w){return !w.voided&&act[w.prize_id]}).length;
+  return '<div class="wrap">'+cr+
+    '<h1>中獎公告</h1>'+
+    '<p class="sub">一個 QR Code，大家掃了都看到全部中獎名單。只列啟用中獎項的有效得獎者，姓名全名，名字旁的小字沿用大螢幕設定。</p>'+
+    '<div class="card plain" style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start">'+
+      '<div class="qrbox" style="flex:none">'+qrSvg(url)+'</div>'+
+      '<div style="flex:1;min-width:260px">'+
+        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">'+
+          (e.wins_pub?'<span class="pill p-checked">公開中</span>':'<span class="pill p-invited">尚未公開</span>')+
+          '<button class="btn '+(e.wins_pub?'sec':'g')+'" onclick="winsToggle('+(!e.wins_pub)+')">'+
+            (e.wins_pub?'關閉公告':'開啟公告')+'</button></div>'+
+        '<p class="note" style="margin:0 0 12px">'+(e.wins_pub
+          ?'掃 QR 的人現在看得到名單，之後抽出的會在 60 秒內自動出現。'
+          :'目前掃 QR 只會看到「尚未公布」。可以先把 QR 放進投影片，要公布時再按「開啟公告」，大家的畫面會自動更新。')+'</p>'+
+        '<p style="margin:0 0 8px"><code style="word-break:break-all">'+esc(url)+'</code></p>'+
+        '<p style="margin:0"><button class="btn sec sm" onclick="copyText(\''+url+'\',this)">複製網址</button> '+
+          '<button class="btn sec sm" onclick="winsQrPng()">下載 QR 圖片</button> '+
+          '<button class="btn sec sm" onclick="window.open(\''+url+'\',\'_blank\')">開啟公告頁 ↗</button></p>'+
+        '<p class="note" style="margin-top:12px">目前會公告 '+n+' 位。</p>'+
+      '</div></div>'+
+    '<div class="info"><b>名字旁的小字</b>沿用大螢幕設定，目前是「'+esc(lotFieldName(e.stage_f1))+'」。'+
+      '設定成 Email 的話，公告頁不會顯示 —— 公開頁面不放 Email。到「抽獎 › 電子抽獎 › 大螢幕顯示設定」修改。</div>'+
+    '<div class="warn"><b>重新產生網址</b>網址外流、不想讓外人繼續看時用。舊的 QR 與網址會立刻失效。'+
+      '<div style="margin-top:8px"><button class="btn d sm" onclick="winsRegen()">重新產生網址</button></div></div>'+
+  '</div>';
+}
 function renderGate(){
   return '<div class="ck gate">'+
     '<h2>報到系統</h2>'+
@@ -14139,6 +14341,7 @@ else if(VIEW==='stage')bootStage();
 else if(VIEW==='paper')bootPaper();
 else if(VIEW==='pstage')bootPStage();
 else if(VIEW==='kiosk')bootKiosk();
+else if(VIEW==='wins')bootWins();
 else bootAuth();
 </script>
 </body>
