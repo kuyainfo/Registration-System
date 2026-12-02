@@ -168,7 +168,7 @@ th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-alig
 th{background:var(--mute);color:#fff;font-weight:700;font-size:13px;white-space:nowrap}
 tbody tr:hover{background:#FAF9F5}
 td.nowrap,th.nowrap{white-space:nowrap}
-td.wrap{white-space:normal;min-width:110px}
+td.wrap{white-space:normal;min-width:110px;max-width:none;margin:0;padding:7px 9px} /* 7d：不寫 padding 會吃到頁面 .wrap 的 22px 20px 80px，名單一列變超高 */
 .tblwrap{overflow-x:auto;border-radius:6px}
 .tblwrap.freeze table{border-collapse:separate;border-spacing:0}
 .tblwrap.freeze th,.tblwrap.freeze td{border-right:none;border-bottom:none}
@@ -259,6 +259,33 @@ pre{background:#2C2C2A;color:#EDEBE4;padding:11px 13px;border-radius:6px;font-si
 .modal{background:#fff;border-radius:10px;max-width:640px;width:100%;max-height:88vh;overflow:auto;padding:20px 22px}
 .modal h3{font-size:17px;margin:0 0 14px}
 .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+/* 7c：.modal 前面另有一條 display:flex 直排的規則，overflow 的子元素（.tblwrap）會被縮成 0 高 —— 抽獎券號的前五筆表格就是這樣不見的 */
+.mask>.modal>.tblwrap{flex-shrink:0}
+/* 7d：顯示設定頁 */
+.lotsetbox.stpage{margin-top:14px}
+.lotsetbox.stpage .setcard{border:none;background:none;padding:0}
+.stsec{background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px 20px;margin-bottom:14px}
+.stsec h3{margin:0 0 6px;font-size:16px}
+.stfor{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--mute);margin:0 0 12px}
+.stfor span{background:#EEF0F6;color:#33415C;border-radius:999px;padding:2px 9px}
+.st2{display:grid;grid-template-columns:1fr 1fr;gap:0 28px}
+.st3{display:grid;grid-template-columns:repeat(3,1fr);gap:0 24px}
+.stsub{border-top:1px dashed var(--line);margin-top:14px;padding-top:12px}
+.stsub>b{display:block;margin-bottom:4px}
+@media(max-width:900px){.st2,.st3{display:block}}
+/* 7d：按鈕第二行小字（匯入兩顆） */
+.btn small{display:block;font-size:11px;font-weight:400;opacity:.8;margin-top:1px;line-height:1.3}
+/* 7d：總覽準備進度 */
+.ov-step{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.ov-step:last-child{border-bottom:none}
+.ov-step i{flex:none;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-style:normal;font-weight:700;font-size:13px;background:#EEF0F6;color:#33415C}
+.ov-step.done i{background:var(--green);color:#fff}
+.ov-step span{flex:1;min-width:0}
+.ov-step b{display:block;font-size:14px}
+.ov-step.done b{color:var(--mute);font-weight:600}
+.ov-step small{display:block;font-size:12px;color:var(--mute)}
+.ov-steps{margin-bottom:6px}
 
 #logbox{position:fixed;right:0;bottom:0;width:390px;max-height:46vh;background:#fff;
         border:1px solid var(--line);border-radius:10px 0 0 0;box-shadow:-3px -3px 14px rgba(0,0,0,.08);
@@ -3292,7 +3319,7 @@ const SUPABASE_URL = 'https://kdodcjlmqmiifztuhepo.supabase.co';
 /* 版本號只顯示在後台最上面那條黑色列，賓客端看不到。
    ⚠️ 每次升版都要改這一行（6x 之前寫在 <title>，結果 6x、6y 都忘了改，分頁一直顯示 6w，
       而且賓客的報名表單分頁也看得到內部版號 —— 2026-11-27 改成這樣）。 */
-const APP_VER = '7b';
+const APP_VER = '7d';
 /* ⚠️ publishable key 是設計成公開的，寫在前端沒有安全性問題。
    真正的防線是 RLS 政策。
 
@@ -4034,8 +4061,28 @@ async function updateEvent(id,d){
   log('編輯活動：'+d.name,'update events where id='+id);
   await loadEvents();return true;
 }
-async function deleteEvent(id,name){
-  if(!confirm('刪除「'+name+'」？\n\n這場的欄位、名單、答案會由資料庫外鍵 cascade 一併清除。\n其他活動不受影響。無法復原。'))return;
+/* 7c：刪整場是全系統最不可逆的動作（名單、報到、抽獎、兌換全部連帶刪除），
+   而按鈕就在「編輯」旁邊。改成要打完整活動名稱才按得下去 —— 手滑按到也不會出事。 */
+let DELEV=null;
+function deleteEvent(id,name){
+  DELEV={id:id,name:String(name)};
+  const m=modal('<h3>刪除活動</h3>'+
+    '<div class="warn"><b>無法復原</b>「'+esc(name)+'」的名單、報到、抽獎、兌換紀錄會全部刪除。其他活動不受影響。</div>'+
+    '<label class="f" style="margin-top:12px"><span>請輸入活動名稱「'+esc(name)+'」確認</span>'+
+    '<input type="text" id="delevname" autocomplete="off" oninput="deleteEventChk()"></label>'+
+    '<div class="foot"><button class="btn sec" onclick="closeModal(this)">取消</button>'+
+    '<button class="btn d" id="delevgo" disabled onclick="deleteEventGo(this)">刪除這場活動</button></div>');
+  setTimeout(function(){const i=m.querySelector('#delevname');if(i)i.focus()},30);
+}
+function deleteEventChk(){
+  const i=document.getElementById('delevname'),b=document.getElementById('delevgo');
+  if(i&&b&&DELEV)b.disabled=(i.value.trim()!==DELEV.name.trim());
+}
+async function deleteEventGo(btn){
+  const i=document.getElementById('delevname');
+  if(!DELEV||!i||i.value.trim()!==DELEV.name.trim())return;
+  const id=DELEV.id,name=DELEV.name;DELEV=null;
+  closeModal(btn);
   busy('刪除中…');
   const {error}=await sb.from('events').delete().eq('id',id);
   busy(null);
@@ -4219,7 +4266,7 @@ async function fieldDelete(id){
   const kids=FIELDS.filter(x=>x.dep_field_id===id);
   if(kids.length&&!confirm('「'+f.label+'」被下列欄位依賴，刪除時它們會一併消失：\n\n'+
       kids.map(k=>'・'+k.label).join('\n')+'\n\n要繼續嗎？'))return;
-  if(!confirm('從本場移除「'+f.label+'」？\n\n目前有 '+n+' 筆答案會一起消失（外鍵 cascade）。\n正式版應改為停用以保留答案。'))return;
+  if(!confirm('從本場移除「'+f.label+'」？\n\n目前有 '+n+' 筆答案會一起刪掉，無法復原。'))return;
   busy('刪除中…');
   const {error}=await sb.from('form_fields').delete().eq('id',id);
   busy(null);
@@ -4900,8 +4947,7 @@ function render(){
   document.getElementById('bar').style.display=(VIEW?'none':'');
   document.getElementById('logbox').style.display=(VIEW==='form'||VIEW==='me'||VIEW==='stage'||VIEW==='pstage'||VIEW==='kiosk'||VIEW==='wins')?'none':'';
   document.getElementById('bar').innerHTML=
-    '<span class="tag'+(ERR?' off':'')+'">'+(ERR?'連線異常':'已連線')+'</span>'+
-    '<code>'+SUPABASE_URL.replace('https://','')+'</code>'+
+    '<span class="tag'+(ERR?' off':'')+'" title="'+esc(SUPABASE_URL.replace('https://',''))+'">'+(ERR?'連線異常':'已連線')+'</span>'+
     '<span style="color:#C9C6BC">版本 <b style="color:#fff">'+APP_VER+'</b></span>'+
     '<span class="sp"></span>'+
     '<span class="note" style="color:#C9C6BC">'+(USER?esc(USER.email):'未登入')+'</span>'+(USER?'<button onclick="doLogout()">登出</button>':'')+
@@ -4955,6 +5001,8 @@ function render(){
   else if(ROUTE==='mlog')  h=pgMLog();
   else if(ROUTE==='lots')  h=pgLots();
   else if(ROUTE==='winspub')h=pgWinsPub();
+  else if(ROUTE==='stageset')h=pgStageSet();
+  else if(ROUTE==='tickets')h=pgTickets();
   /* 6y：進到某一場活動之後，左邊加功能列。活動總覽頁、登入頁、讀取中都沒有 */
   if(USER&&!LOADING&&EVID&&ROUTE!=='events'&&ev())
     h='<div class="admwrap">'+sideNav()+'<div class="admmain">'+h+'</div></div>';
@@ -4962,7 +5010,7 @@ function render(){
   /* 6w-2：大螢幕設定是頁面內的區塊，不是彈窗。
      ⚠️ 一定要在 innerHTML 寫完之後才補 —— render() 每次都重建整個 app，
         裡面的事件處理器會跟著被清掉，所以每一次重繪都要重新接一次。 */
-  if(ROUTE==='lots'&&LOTSET&&document.getElementById('lotsetbox'))lotStageSet();
+  if(((ROUTE==='lots'&&LOTSET)||ROUTE==='stageset')&&document.getElementById('lotsetbox'))lotStageSet();
 }
 function errBlock(){
   return '<div class="warn"><b>讀不到資料</b>下面整段複製給我。</div><pre>'+esc(errText(ERR))+'</pre>'+
@@ -5034,11 +5082,11 @@ function pgEvents(){
       '<button class="btn sec sm" onclick="toggleReg('+e.id+','+(!e.reg_open)+')">'+
         (e.reg_open?'關閉報名':'開啟報名')+'</button>'+
       '<button class="btn d sm" onclick="deleteEvent('+e.id+',\''+nm+'\')">刪除</button>'+
-      '<span class="go">進入 ›</span>'+
+      '<span class="go" style="cursor:pointer" onclick="enterEvent('+e.id+')">進入 ›</span>'+
     '</div></div>';
   }).join('');
   return '<div class="wrap"><h1>活動總覽頁</h1>'+
-    '<p class="sub">多場活動同時進行，全部存在同一組七張表裡，靠 event_id 分開</p>'+
+    '<p class="sub">每場活動的資料各自獨立，點卡片進入</p>'+
     '<p style="margin-bottom:14px"><button class="btn" onclick="evForm(0)">＋ 新增活動</button></p>'+
     (EVENTS.length?'<div class="grid">'+cards+'</div>'
       :'<div class="empty"><b>還沒有任何活動</b><p>新增第一場活動。</p>'+
@@ -5100,7 +5148,7 @@ const SIDE=[
   {g:'onsite',n:'現場報到與兌換',subs:[
     {k:'codes',n:'工作人員代碼'},{k:'items',n:'兌換品項'}]},
   {g:'lot',n:'抽獎',subs:[
-    {k:'ldraw',n:'電子抽獎'},{k:'lpaper',n:'紙本抽獎'},{k:'tickets',n:'抽獎券號'},{k:'wins',n:'中獎公告'}]},
+    {k:'ldraw',n:'電子抽獎'},{k:'lpaper',n:'紙本抽獎'},{k:'tickets',n:'抽獎券號'},{k:'stageset',n:'顯示設定'},{k:'wins',n:'中獎公告'}]},
   {sep:1},
   {k:'stats',n:'統計與匯出'}
 ];
@@ -5119,13 +5167,17 @@ function sideKey(){
     case 'items':  return 'items';
     case 'lots':   return LOTMODE==='paper'?'lpaper':'ldraw';
     case 'winspub':return 'wins';
+    case 'stageset':return 'stageset';
+    case 'tickets':return 'tickets';
   }
   return '';
 }
 /* 進場動作，照抄原本總機卡片的 onclick */
 /* 6y-2：哪一組展開。null＝自動（目前所在頁面的那一組）；
    使用者自己點過大項之後就照他點的，換頁時再回到自動 */
-let SNOPEN=null;
+/* 7d：改成每組各自記開關（{組:true/false}），沒記的照預設：目前所在的組打開。
+   原本一次只開一組，打開別組時目前所在的組會收起來，就看不出自己在哪一頁 */
+let SNOPEN={};
 function sideGrpOf(k){
   for(let i=0;i<SIDE.length;i++){
     const it=SIDE[i];
@@ -5136,14 +5188,14 @@ function sideGrpOf(k){
 /* 大項只負責展開／收合，一次只開一組。
    ⚠️ 只重畫功能列，不整頁 render() —— 整頁重繪會把右邊正在打字的搜尋框、表單清掉 */
 function sideToggle(g){
-  const now=(SNOPEN===null)?sideGrpOf(sideKey()):SNOPEN;
-  SNOPEN=(now===g)?'':g;
+  const now=(g in SNOPEN)?SNOPEN[g]:(sideGrpOf(sideKey())===g);
+  SNOPEN[g]=!now;
   const nav=document.querySelector('.snav');
   if(nav)nav.outerHTML=sideNav();
 }
 function sideGo(k){
   const e=ev();if(!e)return;
-  SNOPEN=null;
+  SNOPEN={};
   if(k==='overview'){OVL=null;ROUTE='event';render();return}
   if(k==='guests'||k==='stats'){
     /* 統計是名單頁的另一個畫面（STATVIEW），兩個入口都要明確設定，
@@ -5160,7 +5212,8 @@ function sideGo(k){
   if(k==='items'){loadItems().then(()=>{ROUTE='items';render()});return}
   if(k==='ldraw'||k==='lpaper'){
     LSEL={};LOTMODE=(k==='lpaper'?'paper':'draw');loadLots().then(()=>{ROUTE='lots';render()});return}
-  if(k==='tickets'){ticketBox();return}
+  if(k==='tickets'){ROUTE='tickets';render();return}
+  if(k==='stageset'){ROUTE='stageset';render();return}
   if(k==='wins'){loadLots().then(()=>{ROUTE='winspub';render()});return}
 }
 function sideBadge(t){
@@ -5193,7 +5246,7 @@ function sideNav(){
     /* 6y-2：大項只展開／收合，不跳頁。目前所在頁面屬於這一組時，大項字變色，
        就算使用者把它收起來也看得出自己在哪一組 */
     const here=it.subs.some(function(x){return x.k===cur});
-    const open=(SNOPEN===null)?here:(SNOPEN===it.g);
+    const open=(it.g in SNOPEN)?SNOPEN[it.g]:here;
     h+='<button class="sn-it'+(open?' open':'')+(here?' hascur':'')+'" aria-expanded="'+open+'"'+
       ' onclick="sideToggle(\''+it.g+'\')"><span>'+it.n+'</span>'+bd+
       '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '+
@@ -5233,19 +5286,40 @@ function pgEvent(){
   const appr=GUESTS.filter(g=>g.status==='approved').length+chk;
   const won={};LOTW.forEach(w=>{if(!w.voided)won[w.guest_id]=1});
 
-  /* 需要處理：[等級 w 要處理／i 提醒, 標題, 說明, 按鈕字, onclick] */
+  /* 7d：準備進度 —— 新活動照著一步一步做；做完的打勾。
+     [完成?, 標題, 說明, onclick] */
+  const hasLot=LOTS.length>0;
+  const hasPaper=LOTS.some(p=>(p.mode||'draw')==='paper'&&p.active);
+  let stSet=false;try{stSet=!!localStorage.getItem('kuya_stset_'+EVID)}catch(_){}
+  stSet=stSet||!!(e.stage_f1||e.stage_f2||e.stage_img||e.stage_anim);
+  const S=[
+    [GUESTS.length>0,'匯入名單',GUESTS.length?('共 '+GUESTS.length+' 位'):'從 Excel 匯入，表頭會自動變成欄位',"sideGo('guests')"],
+    [CODES.length>0,'開工作人員代碼',CODES.length?('已開 '+CODES.length+' 組'):'現場報到、兌換、紙本登錄都要用',"sideGo('codes')"],
+    [hasLot,'設定抽獎獎項',hasLot?('共 '+LOTS.length+' 項'):'沒有抽獎的場次可以略過',"sideGo('ldraw')"]];
+  if(hasPaper)S.push([tkDone()>0&&!tkTodo(),'產生抽獎券號',
+    tkTodo()?('還有 '+tkTodo()+' 位沒有券號'):'已全部產生',"sideGo('tickets')"]);
+  if(hasLot)S.push([stSet,'確認顯示設定',stSet?'已設定':'大螢幕和投影要顯示哪兩欄、背景圖',"sideGo('stageset')"]);
+  const nDone=S.filter(x=>x[0]).length;
+  const steps=S.map((x,i)=>'<div class="ov-step'+(x[0]?' done':'')+'"><i>'+(x[0]?'✓':(i+1))+'</i>'+
+    '<span><b>'+esc(x[1])+'</b><small>'+esc(x[2])+'</small></span>'+
+    (x[0]?'':'<button class="btn sec sm" onclick="'+x[3]+'">去處理 ›</button>')+'</div>').join('');
+
+  /* 需要處理：只放真的有問題的（準備步驟已經在上面）。[等級 w 要處理／i 提醒, 標題, 說明, 按鈕字, onclick] */
   const T=[];
   if(pend)T.push(['w',pend+' 位賓客待審核','審核通過後才會出現 QR Code','前往審核',
     "STATVIEW=false;ROUTE='guests';GF={tab:'pending',kw:'',page:1};GQ=[];GQOPEN=false;render()"]);
-  if(!e.reg_open)T.push(['i','報名表單目前關閉','賓客打開連結只會看到報名已截止','開啟報名',
+  /* 報名關閉本身不是問題（確認名單直接匯入的場次本來就關著）；
+     有邀請對象還沒報名、報名卻關著，才是問題 */
+  const inv=GUESTS.filter(g=>g.status==='invited').length;
+  if(inv&&!e.reg_open)T.push(['w','報名關閉中，但有 '+inv+' 位邀請對象還沒報名','他們打開連結只會看到報名已截止','開啟報名',
     'toggleReg('+e.id+',true)']);
   if(MTPLS.length&&!(MSET&&MSET.host))T.push(['w','寄件伺服器尚未設定','設定好之前，信件寄不出去','前往設定',
     "sideGo('mset')"]);
   /* 只看啟用中的紙本獎項：建過但停用（決定不辦）的，不該一直提醒產生券號 */
-  if(LOTS.some(p=>(p.mode||'draw')==='paper'&&p.active)&&tkTodo())T.push(['w','還有 '+tkTodo()+' 位沒有抽獎券號','這場有紙本抽獎，抽獎券要印券號','產生券號',
-    'ticketBox()']);
-  if(!CODES.length)T.push(['i','還沒產生工作人員代碼','現場報到、兌換、紙本登錄都要用代碼','前往產生',"sideGo('codes')"]);
-  else{
+  /* 已經產過券號、後來又加了人：準備步驟會打回未完成，這裡再提醒一次要補印 */
+  if(hasPaper&&tkDone()&&tkTodo())T.push(['w','有 '+tkTodo()+' 位新加的人還沒有券號','產生後記得補印他們的抽獎券','產生券號',
+    "sideGo('tickets')"]);
+  if(CODES.length){
     const un=CODES.filter(c=>c.active&&!c.first_used_at).length;
     if(un)T.push(['i',un+' 組代碼還沒在裝置上設定','工作人員第一次輸入代碼後，這一項就會消失','查看代碼',"sideGo('codes')"]);
   }
@@ -5268,8 +5342,9 @@ function pgEvent(){
         '<small>已報到 / 已核准</small></div>'+
       '<div class="stat"><b>'+Object.keys(won).length+'</b><small>已中獎</small></div></div>'+
     '<div class="ov-grid">'+
-      '<section class="ov-sec"><h2>需要處理</h2>'+
-        (todo||'<p class="note" style="margin:0">讀取中…</p>')+'</section>'+
+      '<section class="ov-sec"><h2>準備進度'+(OVL===EVID?' <span class="note" style="font-weight:400">'+nDone+' / '+S.length+'</span>':'')+'</h2>'+
+        (OVL===EVID?'<div class="ov-steps">'+steps+'</div>':'<p class="note" style="margin:0">讀取中…</p>')+
+        ((OVL===EVID&&T.length)?'<h2 style="margin-top:18px">需要處理</h2>'+todo:'')+'</section>'+
       '<section class="ov-sec"><h2 style="margin-bottom:4px">活動當天</h2>'+
         '<p class="note" style="margin:0 0 12px">現場最常用的按鈕放在這裡，不用先點進設定頁。</p>'+
         '<div class="ov-btns">'+
@@ -5525,7 +5600,7 @@ async function fselDelete(){
     msg+='\u26a0\ufe0f 下列欄位設了顯示條件、依賴上面這幾個，會被一併刪除：\n'+
          orphan.map(f=>'　· '+f.label).join('\n')+'\n\n';
   }
-  msg+='目前共有 '+nAns+' 筆答案會一起消失（外鍵 cascade），且無法復原。\n'+
+  msg+='目前共有 '+nAns+' 筆答案會一起刪掉，無法復原。\n'+
        '只是不想讓它出現的話，改用「停用」。';
   if(!confirm(msg))return;
   busy('刪除中…');
@@ -6056,7 +6131,7 @@ function depBox(id){
     '<button class="btn sec" onclick="depClose()">取消</button></p>'+
     '<div class="warn" style="margin-top:10px"><b>被依賴的欄位刪掉時，這一欄會跟著刪</b>'+
     '例如刪掉「攜帶家眷人數」（這場只有員工），依賴它的「孩童年齡」也會一併消失。'+
-    '由資料庫的 cascade 處理，不是程式判斷。</div>'+
+    '這是系統自動處理的，刪之前要想清楚。</div>'+
     '<p class="note">只作用在報名表單。後台手動編輯與 Excel 匯入不受限制，該填還是能填。</p>'+
     '</div>';
 }
@@ -6742,6 +6817,8 @@ function xlsxDate(){
   const d=new Date(),z=n=>String(n).padStart(2,'0');
   return d.getFullYear()+z(d.getMonth()+1)+z(d.getDate());
 }
+/* 7c：畫面上給人看的時間一律用秒（800 → 0.8 秒），設定欄位本身仍存毫秒 */
+function msSec(v){const n=Number(v)||0;return (Math.round(n/100)/10)+' 秒'}
 function safeName(x){return String(x||'').replace(/[\\\/\?\*\[\]:]/g,'_').slice(0,28)}
 /* 資格判斷。規則要與 Edge Function 的 qualOk() 一模一樣 ——
    兩邊不同步的話，匯出說「不符資格」現場卻發得出來，那比不顯示更糟。 */
@@ -7000,15 +7077,15 @@ function pgGuests(){
       '<h1>賓客名單</h1><p class="sub">'+esc(e.name)+'　目前沒有任何名單</p>'+
       '<div class="empty"><b>從匯入 Excel 開始</b>'+
       '<p>表頭會自動變成這場的欄位，不需要事先設定。<br>第一次只有姓名與 Email 也沒關係，之後匯入完整名單會自動補進同一列。</p>'+
-      '<button class="btn" onclick="impOpen(\'invite\')">匯入邀請對象</button> '+
-      '<button class="btn sec" onclick="impOpen(\'confirm\')">匯入確認名單</button></div></div>';
+      '<button class="btn" onclick="impOpen(\'invite\')">匯入邀請對象<small>還要自己報名確認</small></button> '+
+      '<button class="btn sec" onclick="impOpen(\'confirm\')">匯入確認名單<small>匯入直接核准</small></button></div></div>';
   }
   const tabs=[['all','全部',GUESTS.length]].concat(
     Object.keys(ST).map(k=>[k,ST[k].n,GUESTS.filter(g=>g.status===k).length]));
   return '<div class="wrap">'+
     crumb([['活動總覽頁',"ROUTE='events';EVID=null;render()"],[e.name,"ROUTE='event';render()"],['賓客名單','']])+
     '<h1>賓客名單</h1>'+
-    '<p class="sub">六個頁籤是同一張 guests 表依 status 篩選出來的六個畫面，不是六張表</p>'+
+    '<p class="sub">依狀態分頁：邀請池、待審核、已核准、已報到、退回</p>'+
     '<div class="row" style="align-items:center;margin-bottom:14px">'+
       '<div style="flex:none">'+
         '<button class="btn '+(STATVIEW?'':'sec ')+'" onclick="toggleStat()">'+
@@ -7028,8 +7105,8 @@ function pgGuests(){
       '<div style="flex:none"><button class="btn '+(gqCount()?'':'sec ')+'" onclick="gqToggle()">'+
         (GQOPEN?'收起篩選':'篩選'+(gqCount()?'（'+gqCount()+'）':''))+'</button></div>'+
       '<div style="flex:none"><button class="btn" onclick="addGuest()">＋ 新增賓客</button></div>'+
-      '<div style="flex:none"><button class="btn sec" onclick="impOpen(\'invite\')">匯入邀請對象</button> '+
-      '<button class="btn sec" onclick="impOpen(\'confirm\')">匯入確認名單</button></div></div>'+
+      '<div style="flex:none"><button class="btn sec" onclick="impOpen(\'invite\')">匯入邀請對象<small>還要自己報名確認</small></button> '+
+      '<button class="btn sec" onclick="impOpen(\'confirm\')">匯入確認名單<small>匯入直接核准</small></button></div></div>'+
     '<div id="gqbox">'+gqBoxHtml()+'</div>'+
     '<div id="gqbar">'+gqBarHtml()+'</div>'+
     ('<div id="gres">'+gfResHtml()+'</div>'))+
@@ -7186,10 +7263,12 @@ function gfResHtml(){
   const pageAll=page.length&&page.every(g=>SEL[g.id]);
   const head='<tr><th class="nowrap"><label class="sw" title="全選本頁">'+
     '<input type="checkbox" '+(pageAll?'checked':'')+' onchange="selPage(this.checked)"> 全選</label></th>'+
-    '<th class="nowrap">核銷人員</th><th>姓名</th><th>狀態</th><th class="nowrap">Email</th><th class="nowrap">桌次</th>'+
+    /* 7d：姓名放第一欄（凍結欄也就是姓名），常看的桌次與自訂欄位跟著；Email、核銷人員往後 */
+    '<th>姓名</th><th>狀態</th><th class="nowrap">桌次</th>'+
+    ff.map(f=>'<th class="nowrap">'+esc(f.label)+'</th>').join('')+
     (giftOnEvent()?'<th class="nowrap">伴手禮</th>':'')+
     (ITEMS.length?'<th class="nowrap">已領品項</th>':'')+
-    ff.map(f=>'<th class="nowrap">'+esc(f.label)+'</th>').join('')+
+    '<th class="nowrap">Email</th><th class="nowrap">核銷人員</th>'+
     '<th class="nowrap">已寄信</th>'+
     '<th class="nowrap">來源</th><th class="nowrap">操作</th></tr>';
   const rows=page.map(g=>{
@@ -7202,10 +7281,9 @@ function gfResHtml(){
     return '<tr'+(SEL[g.id]?' style="background:#EEF1F6"':'')+'>'+
       '<td class="nowrap"><input type="checkbox" '+(SEL[g.id]?'checked':'')+
         ' onchange="selToggle('+g.id+',this.checked)"></td>'+
-      '<td class="nowrap note">'+esc(g.checked_in_by||'—')+'</td>'+
       '<td class="nowrap"><b>'+esc(g.name)+'</b></td><td class="nowrap">'+pill(g.status)+'</td>'+
-      '<td class="nowrap note">'+esc(g.email||'—')+'</td>'+
       '<td class="nowrap">'+(g.table_no?g.table_no+' 桌':'<span class="note">—</span>')+'</td>'+
+      ff.map(f=>'<td class="wrap">'+esc(ansShow(g.id,f)||'—')+'</td>').join('')+
       (giftOnEvent()
         ?'<td class="nowrap">'+(g.gift_at
             ?'<span class="pill p-checked">已領</span>'
@@ -7216,10 +7294,11 @@ function gfResHtml(){
             ?esc(recNames(g.id).join('、'))
             :'<span class="note">—</span>')+'</td>'
         :'')+
-      ff.map(f=>'<td class="wrap">'+esc(ansShow(g.id,f)||'—')+'</td>').join('')+
+      '<td class="nowrap note">'+esc(g.email||'—')+'</td>'+
+      '<td class="nowrap note">'+esc(g.checked_in_by||'—')+'</td>'+
       '<td class="nowrap">'+mSentTags(g.id)+'</td>'+
       '<td class="nowrap note">'+({import:'匯入',form:'表單',onsite:'現場'}[g.source]||g.source)+
-        '<br>'+esc(langName(g.locale||'zh'))+'</td>'+
+        '・'+esc(langName(g.locale||'zh'))+'</td>'+
       '<td class="nowrap">'+act+
         ' <button class="btn b sm" onclick="guestQR('+g.id+')">QR</button>'+
         ' <button class="btn sec sm" onclick="editGuest('+g.id+')">編輯</button></td></tr>';
@@ -7639,7 +7718,7 @@ function impS4(){
   const r=IMP.result;
   return '<div class="ok"><b>匯入完成</b>新增 '+r.nNew+' 位、補齊 '+r.nFill+' 位'+
     (r.nOver?'、覆寫 '+r.nOver+' 格':'')+
-    (r.nSkip?'、略過 '+r.nSkip+' 列':'')+'。資料已經寫進 Supabase。</div>'+
+    (r.nSkip?'、略過 '+r.nSkip+' 列':'')+'。資料已存好。</div>'+
     (r.created.length?'<div class="card"><h3>新建了 '+r.created.length+' 個本場欄位</h3><p>'+
       r.created.map(n=>'<span class="tag2">'+esc(n)+'</span>').join(' ')+'</p>'+
       '<p class="note">到欄位設定可以調型別與四個開關。</p></div>':'')+
@@ -8404,6 +8483,20 @@ function stgPreviewHtml(e,kind){
 
 function lotStageToggle(){LOTSET=!LOTSET;render()}
 
+/* 7d：抽獎 › 顯示設定（獨立一頁）。內容沿用 lotStageSet()，render() 之後填進 #lotsetbox */
+function pgStageSet(){
+  const e=ev();if(!e)return '<div class="wrap"><p class="note">找不到活動</p></div>';
+  return '<div class="wrap">'+
+    crumb([['活動總覽頁',"ROUTE='events';EVID=null;render()"],[e.name,"ROUTE='event';render()"],['顯示設定','']])+
+    '<h1>顯示設定</h1>'+
+    '<p class="sub">抽獎畫面怎麼顯示。電子抽獎和紙本抽獎共用這一頁，每一區都標了會影響哪些畫面。</p>'+
+    '<p style="margin-bottom:0">'+
+      '<button class="btn sec" onclick="newTab(\'?view=stage&e='+e.id+'\')">預覽電子大螢幕 ↗</button> '+
+      '<button class="btn sec" onclick="newTab(\'?view=pstage&e='+e.id+'\')">預覽紙本投影 ↗</button></p>'+
+    '<div id="lotsetbox" class="lotsetbox stpage"></div>'+
+    '</div>';
+}
+
 /* 設定面板掛在哪裡。
    抽獎設定頁有 #lotsetbox 就填在那裡；找不到就退回原本的彈窗，
    這樣其他地方萬一也呼叫 lotStageSet() 不會壞掉。 */
@@ -8419,100 +8512,78 @@ function lotStageSet(){
   const PALS=[['gold','金　喜慶、尾牙春酒'],['red','朱紅　年節、週年慶'],
               ['blue','寶藍　科技、商務年會'],['green','翠綠　ESG、永續主題'],
               ['purple','紫　派對、時尚'],['silver','銀　簡約、中性']];
-  const m=lotSetHost('<h3>大螢幕顯示設定</h3>'+
+  /* 7d：顯示設定改成獨立一頁。分四區，每區標出「影響」哪些畫面 ——
+     這組設定電子、紙本、公告頁、QR 對照表共用，原本藏在抽獎頁最下面，改了哪裡會變完全看不出來。
+     ⚠️ 元素 id 一個都沒改（#sf1 #sf2 #spal #sfimg #suimg #sfanim #suanim #sanimms #ssub #pston #pstitle #sroll #sgap #spage），
+        下面的上傳、移除、儲存程式照舊。時間欄位畫面上是秒，存檔時換回毫秒。 */
+  const FOR=function(a){return '<div class="stfor">影響：'+a.map(function(x){return '<span>'+x+'</span>'}).join('')+'</div>'};
+  const secs=function(v,d){return String(((v==null)?d:v)/1000)};
+  const m=lotSetHost(
+    '<div class="stsec"><h3>顯示欄位</h3>'+FOR(['電子大螢幕','紙本投影','中獎公告頁','抽獎券 QR 對照表'])+
+      '<p class="note" style="margin:0 0 10px">中獎者要顯示哪兩欄。大字沒選、或某位賓客那一欄是空的，就顯示姓名。</p>'+
+      '<div class="st2">'+
+        '<label class="f"><span>小字（通常放部門或工號）</span><select id="sf1">'+lotFieldOpts(e.stage_f1)+'</select></label>'+
+        '<label class="f"><span>大字（通常放姓名）</span><select id="sf2">'+lotFieldOpts(e.stage_f2)+'</select></label>'+
+      '</div></div>'+
 
-    '<div class="setcols"><div class="setcol">'+
-    '<p style="margin:0 0 4px"><b>中間素材</b></p>'+
-    '<p class="note" style="margin:0 0 10px">整場共用一組。'+
-      '<b>有動畫時以動畫為準。</b>'+
-      '有設素材時，素材會鋪滿整個畫面當背景（會裁切，四邊請留安全區），'+
-      '獎項資訊、抽選滾動、得獎名單三個階段都顯示在畫面正中央 —— '+
-      '同時只會有一件事在畫面上。'+
-      '兩個都不放就維持原本的版面（上方獎項列、名單佔滿畫面）。</p>'+
-    '<label class="f"><span>圖片（.png／.jpg／.webp，2 MB 內）</span>'+
-      '<input type="file" id="sfimg" accept="image/png,image/jpeg,image/webp"></label>'+
-    '<p class="note" style="margin:-6px 0 10px" id="spvimg">'+stgPreviewHtml(e,'img')+
-      (e.stage_img?' <button class="btn sec sm" id="srmimg">移除</button>':'')+'</p>'+
-    '<label class="f"><span>　或直接貼圖片網址</span>'+
-      '<input type="text" id="suimg" placeholder="https://… 或留白" value="'+
-      esc(e.stage_img||'')+'"></label>'+
-    '<label class="f"><span>動畫（.mp4／H.264／靜音，10 MB 內）</span>'+
-      '<input type="file" id="sfanim" accept="video/mp4"></label>'+
-    '<p class="note" style="margin:-6px 0 10px" id="spvanim">'+stgPreviewHtml(e,'anim')+
-      (e.stage_anim?' <button class="btn sec sm" id="srmanim">移除</button>':'')+'</p>'+
-    '<label class="f"><span>　或直接貼動畫網址</span>'+
-      '<input type="text" id="suanim" placeholder="https://… 或留白" value="'+
-      esc(e.stage_anim||'')+'"></label>'+
-    '<label class="f"><span>　動畫長度（毫秒）</span>'+
-      '<input type="number" id="sanimms" min="500" max="20000" step="100" placeholder="4000" value="'+
-      esc(e.stage_anim_ms==null?'':String(e.stage_anim_ms))+'"></label>'+
-    '<p class="note" style="margin:-6px 0 12px">上傳檔案時長度會自動讀出來；'+
-      '貼網址的話讀不到，要自己填（決定播多久之後彈出得獎名單）。'+
-      '<b>Storage 的 bucket 還沒建好之前，先貼網址就能看版面效果。</b></p>'+
-    '<div class="warn" style="margin-bottom:14px"><b>動畫的三個硬規則</b>'+
-      '編碼必須是 <b>H.264</b>（H.265／HEVC 在 Chrome 上是全黑畫面而且沒有錯誤訊息）　·　'+
-      '必須<b>無聲</b>（有聲音瀏覽器會擋掉自動播放）　·　長度 <b>3–5 秒</b>'+
-      '（每抽一次播一次，一場可能播十次以上）。完整規格見「抽獎大螢幕_素材規格.docx」。</div>'+
+    '<div class="stsec"><h3>外觀</h3>'+FOR(['電子大螢幕','紙本投影'])+
+      '<div class="st2"><div>'+
+        '<label class="f"><span>色系</span><select id="spal">'+
+          PALS.map(function(x){return '<option value="'+x[0]+'"'+
+            (((e.stage_theme||'gold')===x[0])?' selected':'')+'>'+x[1]+'</option>'}).join('')+
+          '</select></label>'+
+        '<p class="note" style="margin:-6px 0 12px">名字顏色、光暈、按鈕整套跟著換。</p>'+
+      '</div><div>'+
+        '<label class="f"><span>背景圖片（.png／.jpg／.webp，2 MB 內）</span>'+
+          '<input type="file" id="sfimg" accept="image/png,image/jpeg,image/webp"></label>'+
+        '<p class="note" style="margin:-6px 0 10px" id="spvimg">'+stgPreviewHtml(e,'img')+
+          (e.stage_img?' <button class="btn sec sm" id="srmimg">移除</button>':'')+'</p>'+
+        '<label class="f"><span>或貼圖片網址</span>'+
+          '<input type="text" id="suimg" placeholder="https://… 或留白" value="'+esc(e.stage_img||'')+'"></label>'+
+        '<p class="note" style="margin:-6px 0 0"><b>紙本投影用這張；電子抽獎沒放動畫時也用這張。</b>圖會鋪滿畫面，四邊請留安全區。</p>'+
+      '</div></div>'+
+      '<div class="stsub"><b>只有電子抽獎用</b>'+FOR(['電子大螢幕'])+
+        '<div class="st2"><div>'+
+          '<label class="f"><span>動畫（.mp4，10 MB 內）</span>'+
+            '<input type="file" id="sfanim" accept="video/mp4"></label>'+
+          '<p class="note" style="margin:-6px 0 10px" id="spvanim">'+stgPreviewHtml(e,'anim')+
+            (e.stage_anim?' <button class="btn sec sm" id="srmanim">移除</button>':'')+'</p>'+
+          '<label class="f"><span>或貼動畫網址</span>'+
+            '<input type="text" id="suanim" placeholder="https://… 或留白" value="'+esc(e.stage_anim||'')+'"></label>'+
+          '<label class="f"><span>動畫長度（秒）</span>'+
+            '<input type="number" id="sanimms" min="0.5" max="20" step="0.1" placeholder="4" value="'+
+            (e.stage_anim_ms==null?'':secs(e.stage_anim_ms,4000))+'"></label>'+
+          '<p class="note" style="margin:-6px 0 0">上傳時會自動讀出長度；貼網址要自己填。</p>'+
+        '</div><div>'+
+          '<label class="f"><span>開場按鈕副標</span>'+
+            '<input type="text" id="ssub" maxlength="24" placeholder="留白則不顯示" value="'+esc(e.stage_sub||'')+'"></label>'+
+          '<p class="note" style="margin:-6px 0 0">「開始抽獎」底下那一行小字，例如 LUCKY DRAW 或活動名稱。</p>'+
+        '</div></div>'+
+        '<div class="warn" style="margin-top:12px"><b>動畫規則</b>'+
+          'MP4、無聲、3–5 秒，格式不對大螢幕會黑屏。<b>有放動畫時，電子抽獎就不顯示上面的背景圖片。</b>'+
+          '完整規格見「抽獎大螢幕_素材規格.docx」。</div>'+
+      '</div></div>'+
 
-    '</div><div class="setcol">'+
-    '<p style="margin:0 0 4px"><b>外觀</b></p>'+
-    '<label class="f"><span>色系</span><select id="spal">'+
-      PALS.map(function(x){return '<option value="'+x[0]+'"'+
-        (((e.stage_theme||'gold')===x[0])?' selected':'')+'>'+x[1]+'</option>'}).join('')+
-      '</select></label>'+
-    '<p class="note" style="margin:-6px 0 12px">不只換開場按鈕 —— '+
-      '落定時的名字顏色、動畫的光暈都跟著走，整個畫面是一套的。</p>'+
-    '<label class="f"><span>開場按鈕副標</span>'+
-      '<input type="text" id="ssub" maxlength="24" placeholder="留白則不顯示" value="'+
-      esc(e.stage_sub||'')+'"></label>'+
-    '<p class="note" style="margin:-6px 0 12px">「開始抽獎」底下那一行小字，例如 LUCKY DRAW 或活動名稱。'+
-      '那顆按鈕只在剛打開投影時出現一次，之後每輪結束回到的是「等待抽獎」。</p>'+
+    '<div class="stsec"><h3>紙本投影主標</h3>'+FOR(['紙本投影'])+
+      '<label class="sw"><input type="checkbox" id="pston"'+(e.ps_title_on===false?'':' checked')+'> 投影畫面顯示主標</label>'+
+      '<label class="f" style="margin-top:8px"><span>主標文字</span>'+
+        '<input type="text" id="pstitle" maxlength="40" placeholder="留白＝用活動名稱（'+esc(e.name||'')+'）" value="'+
+        esc(e.ps_title||'')+'"></label>'+
+      '<p class="note" style="margin:-6px 0 0">待機時放大置中；選了獎項之後在最上面。儲存後投影畫面 4 秒內自動更新。</p></div>'+
 
-    (LOTMODE==='paper'
-      ?'<p style="margin:16px 0 4px"><b>紙本投影主標</b></p>'+
-       '<label class="sw"><input type="checkbox" id="pston"'+(e.ps_title_on===false?'':' checked')+'> 投影畫面顯示主標</label>'+
-       '<label class="f" style="margin-top:8px"><span>主標文字</span>'+
-         '<input type="text" id="pstitle" maxlength="40" placeholder="留白＝用活動名稱（'+esc(e.name||'')+'）" value="'+
-         esc(e.ps_title||'')+'"></label>'+
-       '<p class="note" style="margin:-6px 0 12px">待機時主標放大置中；選了獎項之後在最上面，獎項名稱在名單正上方。'+
-         '儲存後投影端 4 秒內自動更新，不用重開。</p>'
-      :'')+
-    '<p style="margin:16px 0 4px"><b>顯示欄位</b></p>'+
-    '<p class="note" style="margin:0 0 10px">中獎者在大螢幕上顯示哪兩欄。'+
-      '姓名、Email、桌次是系統固定欄位，其餘是這場的自訂欄位。<br>'+
-      '底部那一條是<b>左右並排、同樣大小</b>（第一欄在左）；'+
-      '得獎名單的格子則是<b>上下堆疊、第二欄較大</b> —— '+
-      '24 位鋪滿時姓名要夠突出，遠處才認得出來。</p>'+
-    '<label class="f"><span>第一欄（通常放部門或工號）</span>'+
-      '<select id="sf1">'+lotFieldOpts(e.stage_f1)+'</select></label>'+
-    '<label class="f"><span>第二欄（通常放姓名）</span>'+
-      '<select id="sf2">'+lotFieldOpts(e.stage_f2)+'</select></label>'+
-    '<p class="note" style="margin:-6px 0 12px">第二欄不挑就顯示姓名；'+
-      '挑了但某位賓客那一欄是空的，也會自動退回姓名 —— '+
-      '大螢幕上不能出現空白，全場正在看那個位置。<br>'+
-      '第一欄留空時，底部那一條會把姓名整個置中。</p>'+
-
-    '<p style="margin:16px 0 4px"><b>節奏</b></p>'+
-    '<label class="f"><span>抽選滾動時間（毫秒）</span>'+
-      '<input type="number" id="sroll" min="0" max="8000" step="500" value="'+
-        (e.stage_roll==null?2500:e.stage_roll)+'"></label>'+
-    '<p class="note" style="margin:-6px 0 12px">按下開始後名字快速跳動、逐漸減速再定格的那一段。'+
-      '2500 是預設；填 0 就沒有滾動，按下去直接出結果。'+
-      '中獎者其實在按下的那一刻就由資料庫決定了，滾動純粹是給現場看的。</p>'+
-    '<label class="f"><span>名字逐條浮出的間隔（毫秒）</span>'+
-      '<input type="number" id="sgap" min="300" max="3000" step="100" value="'+(e.stage_gap||800)+'"></label>'+
-    '<p class="note" style="margin:-6px 0 12px">滾動停下之後，名單一位一位浮出來的間隔。'+
-      '300 = 幾乎同時出現；3000 = 一位停三秒。抽 10 位用 800 大約要 8 秒。'+
-      '只抽 1 位時這個值沒有作用。</p>'+
-    '<label class="f"><span>自動翻頁的停留時間（毫秒）</span>'+
-      '<input type="number" id="spage" min="2000" max="15000" step="500" value="'+
-        (e.stage_page==null?6000:e.stage_page)+'"></label>'+
-    '<p class="note" style="margin:-6px 0 12px">中獎超過 24 位會分頁，抽完自動翻一輪給全場看。'+
-      '<b>第一頁會額外等浮出跑完</b> —— 24 位用 800 毫秒浮出就是 19 秒，'+
-      '再加上這裡的停留時間才翻頁。覺得太久的話先把浮出間隔調小。'+
-      '翻到最後一頁就停住，不會循環。</p>'+
-    '</div></div>'+
-    '<div class="foot"><button class="btn sec" id="c">取消</button>'+
+    '<div class="stsec"><h3>節奏</h3>'+
+      '<div class="st3">'+
+        '<div><label class="f"><span>抽選滾動時間（秒）</span>'+
+          '<input type="number" id="sroll" min="0" max="8" step="0.5" value="'+secs(e.stage_roll,2500)+'"></label>'+
+          FOR(['電子大螢幕'])+'<p class="note" style="margin:-6px 0 0">名字跳動到定格的時間。填 0 直接出結果。</p></div>'+
+        '<div><label class="f"><span>名字浮出間隔（秒）</span>'+
+          '<input type="number" id="sgap" min="0.3" max="3" step="0.1" value="'+secs(e.stage_gap||800,800)+'"></label>'+
+          FOR(['電子大螢幕','紙本投影'])+'<p class="note" style="margin:-6px 0 0">名單一位一位出現的間隔。抽 10 位、0.8 秒，大約 8 秒跑完。</p></div>'+
+        '<div><label class="f"><span>翻頁停留（秒）</span>'+
+          '<input type="number" id="spage" min="2" max="15" step="0.5" value="'+secs(e.stage_page,6000)+'"></label>'+
+          FOR(['電子大螢幕'])+'<p class="note" style="margin:-6px 0 0">中獎超過 24 位會分頁，每頁停多久再自動翻。</p></div>'+
+      '</div></div>'+
+    '<div class="foot"><button class="btn sec" id="c">取消修改</button>'+
       '<button class="btn" id="s">儲存</button></div>');
   /* 取消：彈窗就關掉，頁面內的區塊則是收合起來 */
   m.querySelector('#c').onclick=()=>{
@@ -8565,12 +8636,14 @@ function lotStageSet(){
   const ra=m.querySelector('#srmanim'); if(ra)ra.onclick=()=>removeMedia('anim');
 
   m.querySelector('#s').onclick=async()=>{
-    let gap=parseInt(m.querySelector('#sgap').value,10)||800;
+    /* 7d：畫面上填秒，存進去仍是毫秒（資料庫欄位不變） */
+    const sec=function(id){const v=parseFloat(m.querySelector(id).value);return isNaN(v)?NaN:Math.round(v*1000)};
+    let gap=sec('#sgap')||800;
     if(gap<300)gap=300; if(gap>3000)gap=3000;
-    let roll=parseInt(m.querySelector('#sroll').value,10);
+    let roll=sec('#sroll');
     if(isNaN(roll))roll=2500;
     if(roll<0)roll=0; if(roll>8000)roll=8000;
-    let page=parseInt(m.querySelector('#spage').value,10);
+    let page=sec('#spage');
     if(isNaN(page))page=6000;
     if(page<2000)page=2000; if(page>15000)page=15000;
     const f1=m.querySelector('#sf1').value, f2=m.querySelector('#sf2').value;
@@ -8580,7 +8653,7 @@ function lotStageSet(){
        留白就是清掉 —— 跟移除按鈕同一個效果。 */
     const uimg=m.querySelector('#suimg').value.trim();
     const uanim=m.querySelector('#suanim').value.trim();
-    let ams=parseInt(m.querySelector('#sanimms').value,10);
+    let ams=sec('#sanimms');
     if(isNaN(ams)||ams<500)ams=null;
     if(ams&&ams>20000)ams=20000;
     /* 7a：紙本才有主標那兩格，電子大螢幕的設定不送這兩欄 */
@@ -8603,7 +8676,9 @@ function lotStageSet(){
         (uanim?('　動畫長度 '+(ams||4000)+' ms'):'')+
         '　滾動 '+roll+' ms　浮出間隔 '+gap+' ms　翻頁停留 '+page+' ms');
     if(m.classList.contains('mask'))m.remove();
-    await loadEvents();await loadEvent(EVID);ROUTE='lots';render();
+    try{localStorage.setItem('kuya_stset_'+EVID,'1')}catch(_){}
+    await loadEvents();await loadEvent(EVID);if(ROUTE!=='stageset')ROUTE='lots';render();
+    toast('已儲存顯示設定');
   };
 }
 
@@ -8886,29 +8961,32 @@ function pgLots(){
     (paper
       ?'<div class="warn" style="margin-bottom:14px"><b>開始之前先確認三件事</b>'+
         '1. 名額對不對 —— 登錄滿了就會被擋下，現場改設定很花時間　'+
-        '2. 投影畫面要顯示哪兩個欄位（與電子抽獎共用同一組設定）　'+
+        '2. 投影畫面要顯示哪兩個欄位（在「顯示設定」改，與電子抽獎共用）　'+
         '3. 投影畫面要在另一個視窗開好、拖到投影幕再按全螢幕</div>'
       :'<div class="warn" style="margin-bottom:14px"><b>抽之前先確認三件事</b>'+
         '1. 資格條件對不對（右邊「符合人數」是現在算出來的實際人數）　'+
-        '2. 大螢幕要顯示哪兩個欄位　'+
+        '2. 大螢幕要顯示哪兩個欄位（在「顯示設定」改）　'+
         '3. 大螢幕頁要在另一個視窗開好、拖到投影幕再按全螢幕（操作列在畫面最下方）</div>')+
     '<p style="margin-bottom:12px">'+
+      /* 7d：主要的兩顆在前、有顏色；其餘次要，中間空一格 */
       '<button class="btn b" onclick="lotForm(0)">新增獎項</button> '+
-      '<button class="btn sec" onclick="lotImpOpen()">匯入獎項</button> '+
-      '<button class="btn sec" onclick="lotStageToggle()">'+(paper?'投影顯示設定':'大螢幕顯示設定')+(LOTSET?' \u25B2':' \u25BC')+'</button> '+
-      '<button class="btn sec" onclick="lotSync()" title="現場動過之後按這裡更新數字">重新載入</button> '+
-      '<button class="btn sec" onclick="exportWinners()" title="電子與紙本全部獎項，一張表">匯出中獎名單</button> '+
       (paper
-        ?'<button class="btn sec" onclick="newTab(\'?view=pstage&e='+e.id+'\')">開啟投影畫面 \u2197</button>'
-        :'<button class="btn sec" onclick="newTab(\'?view=stage&e='+e.id+'\')">開啟大螢幕 \u2197</button>')+
+        ?'<button class="btn" onclick="newTab(\'?view=pstage&e='+e.id+'\')">開啟投影畫面 ↗</button>'
+        :'<button class="btn" onclick="newTab(\'?view=stage&e='+e.id+'\')">開啟大螢幕 ↗</button>')+
+      '<span style="display:inline-block;width:14px"></span>'+
+      '<button class="btn sec" onclick="lotImpOpen()">匯入獎項</button> '+
+      '<button class="btn sec" onclick="sideGo(\'stageset\')">顯示設定 ›</button> '+
+      '<button class="btn sec" onclick="lotSync()" title="現場動過之後按這裡更新數字">重新載入</button> '+
+      '<button class="btn sec" onclick="exportWinners()" title="電子與紙本全部獎項，一張表">匯出中獎名單</button>'+
       '</p>'+
     '<p class="note" style="margin:-6px 0 12px">目前'+(paper?'投影':'大螢幕')+'顯示：'+
       '小字 <b>'+esc(lotFieldName(e.stage_f1))+'</b>　'+
       '大字 <b>'+esc(lotFieldName(e.stage_f2)||'姓名')+'</b>'+
       (e.stage_f2?'':'（未設定，顯示姓名）')+'　·　'+
-      (paper?'':'滾動 '+(e.stage_roll==null?2500:e.stage_roll)+' ms　·　')+
-      '浮出間隔 '+(e.stage_gap||800)+' ms　·　'+
-      '翻頁停留 '+(e.stage_page==null?6000:e.stage_page)+' ms</p>'+
+      (paper?'':'滾動 '+msSec(e.stage_roll==null?2500:e.stage_roll)+'　·　')+
+      '浮出間隔 '+msSec(e.stage_gap||800)+
+      (paper?'':'　·　翻頁停留 '+msSec(e.stage_page==null?6000:e.stage_page))+
+      '　<a href="javascript:sideGo(\'stageset\')">去改 ›</a></p>'+
     (lselCount()
       ?'<div class="card plain" style="margin-bottom:10px;border-color:var(--purple)">'+
         '<div class="row" style="align-items:center">'+
@@ -10376,7 +10454,36 @@ function pgItems(){
 function tkDone(){return GUESTS.filter(g=>g.ticket_no).length}
 function tkTodo(){return GUESTS.filter(g=>!g.ticket_no).length}
 
-function ticketBox(){
+/* 7d：抽獎券號改成整頁（原本是彈窗，左側選取跟不上、內容又越塞越多）。
+   ticketBox() 留著當入口，其他地方呼叫它就跳到這一頁 */
+function ticketBox(){sideGo('tickets')}
+function pgTickets(){
+  const e=ev();if(!e)return '<div class="wrap"><p class="note">找不到活動</p></div>';
+  const done=tkDone(),todo=tkTodo();
+  const list=GUESTS.filter(g=>g.ticket_no).slice()
+    .sort((a,b)=>a.ticket_no<b.ticket_no?-1:a.ticket_no>b.ticket_no?1:0);
+  const sample=list.slice(0,20).map(g=>
+    '<tr><td class="nowrap"><b style="font-family:ui-monospace,monospace">'+esc(g.ticket_no)+
+    '</b></td><td>'+esc(g.name)+'</td><td class="nowrap">'+pill(g.status)+'</td></tr>').join('');
+  return '<div class="wrap">'+
+    crumb([['活動總覽頁',"ROUTE='events';EVID=null;render()"],[e.name,"ROUTE='event';render()"],['抽獎券號','']])+
+    '<h1>抽獎券號</h1>'+
+    '<p class="sub">紙本抽獎用。格式 A001，滿 999 換下一個字母（B001、C001…），每場活動各自編號。</p>'+
+    '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-bottom:14px">'+
+      '<div class="stat"><b>'+done+'</b><small>已有券號</small></div>'+
+      '<div class="stat"><b'+(todo&&done?' style="color:var(--amber)"':'')+'>'+todo+'</b><small>尚未產生</small></div></div>'+
+    '<p style="margin-bottom:6px"><button class="btn" '+(todo?'':'disabled title="每一位都已經有券號了"')+
+      ' onclick="ticketAssign(this)">產生券號'+(todo?'（'+todo+' 位）':'')+'</button></p>'+
+    '<p class="note" style="margin:0 0 4px">只補還沒有券號的人，已經有號的一律不動，不會洗掉已經印好的券。'+
+      '活動前臨時加人，再按一次即可，新的人從目前最大號往下接。</p>'+
+    tkQrBox(done)+
+    (sample?'<h3 style="margin:20px 0 8px">券號對照（前 20 筆）</h3>'+
+      '<div class="tblwrap"><table><thead><tr><th class="nowrap">券號</th><th>姓名</th><th class="nowrap">狀態</th></tr></thead>'+
+      '<tbody>'+sample+'</tbody></table></div>'+
+      '<p class="note" style="margin-top:6px">完整對照在下載 QR 的對照表，或賓客名單的「匯出 Excel」。</p>':'')+
+    '</div>';
+}
+function ticketBoxOld(){
   const done=tkDone(),todo=tkTodo();
   const sample=GUESTS.filter(g=>g.ticket_no).slice(0,5).map(g=>
     '<tr><td class="nowrap"><b style="font-family:ui-monospace,monospace">'+esc(g.ticket_no)+
@@ -10433,7 +10540,7 @@ function tkQrBox(done){
     '共 <b>'+n+'</b> 張'+(done>n?'（已拒絕的 '+(done-n)+' 位不出圖）':'')+'。</p>'+
     (todo?'<div class="warn" style="margin-top:8px"><b>還有 '+todo+' 位沒有券號</b>他們不會出現在壓縮檔裡。要一起印的話，先按下面的「產生券號」。</div>':'')+
     '<label class="f" style="margin-top:8px"><span>解壓縮到哪個資料夾（對照表的路徑會用這個）</span>'+
-    '<input id="tkqrdir" value="'+esc(tkQrDirGet())+'" placeholder="例：C:\\Users\\abc12\\Desktop\\抽獎券QR"></label>'+
+    '<input type="text" id="tkqrdir" value="'+esc(tkQrDirGet())+'" placeholder="例：C:\\Users\\abc12\\Desktop\\抽獎券QR"></label>'+
     '<p class="note">下載後請把壓縮檔「全部解壓縮」到上面這個資料夾，資料夾裡要直接看到 <code>qr_svg</code> 和對照表。路徑會記在這台電腦。</p>'+
     '<div style="margin-top:8px"><button class="btn b" onclick="tkQrDownload(this)">下載 QR 壓縮檔</button></div></div>';
 }
@@ -10738,8 +10845,8 @@ function pgCodes(){
       '<button class="btn d sm" '+(c.active?'disabled title="請先停用才能刪除"':'')+
         ' onclick="deleteCode('+c.id+')">刪除</button></td></tr>').join('');
   return '<div class="wrap">'+
-    crumb([['活動總覽頁',"ROUTE='events';EVID=null;render()"],[e.name,"ROUTE='event';render()"],['核銷代碼','']])+
-    '<h1>核銷代碼管理</h1>'+
+    crumb([['活動總覽頁',"ROUTE='events';EVID=null;render()"],[e.name,"ROUTE='event';render()"],['工作人員代碼','']])+
+    '<h1>工作人員代碼</h1>'+
     '<p class="sub">現場人員不建帳號，一個人一組代碼。權限只到核銷頁，且由伺服器端驗證</p>'+
     '<div class="row" style="margin-bottom:12px"><div style="flex:none">'+
       '<button class="btn sec" onclick="copyText(shareText(),this)">複製分享說明</button> '+
