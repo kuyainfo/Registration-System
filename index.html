@@ -275,6 +275,7 @@ pre{background:#2C2C2A;color:#EDEBE4;padding:11px 13px;border-radius:6px;font-si
 @media(max-width:900px){.st2,.st3{display:block}}
 /* 7d：按鈕第二行小字（匯入兩顆） */
 .btn small{display:block;font-size:11px;font-weight:400;opacity:.8;margin-top:1px;line-height:1.3}
+.btn:has(>small){flex-direction:column;gap:0;line-height:1.25}
 /* 7d：總覽準備進度 */
 .ov-step{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
 .ov-step:last-child{border-bottom:none}
@@ -896,6 +897,7 @@ pre{background:#2C2C2A;color:#EDEBE4;padding:11px 13px;border-radius:6px;font-si
 .ksname.sm{font-size:clamp(28px,6.5vh,80px)}
 .kstable{font-size:clamp(28px,7vh,90px);margin-top:2vh;font-weight:700}
 .kstable b{font-size:1.5em}
+.ksbox .kstable b{display:inline} /* 7f：.ok b 是 display:block，綠底成功畫面會把「第 1 桌」拆成三行 */
 .kss{font-size:3.2vh;margin-top:2.5vh;opacity:.92;white-space:pre-line}
 .ksin{position:absolute;left:-9999px;top:0;width:1px;height:1px;opacity:0}
 .ksfoot{padding:2.2vh 3vw;font-size:2.4vh;color:#AEB6C4;text-align:center;user-select:none}
@@ -3319,7 +3321,7 @@ const SUPABASE_URL = 'https://kdodcjlmqmiifztuhepo.supabase.co';
 /* 版本號只顯示在後台最上面那條黑色列，賓客端看不到。
    ⚠️ 每次升版都要改這一行（6x 之前寫在 <title>，結果 6x、6y 都忘了改，分頁一直顯示 6w，
       而且賓客的報名表單分頁也看得到內部版號 —— 2026-11-27 改成這樣）。 */
-const APP_VER = '7d';
+const APP_VER = '7f';
 /* ⚠️ publishable key 是設計成公開的，寫在前端沒有安全性問題。
    真正的防線是 RLS 政策。
 
@@ -4945,7 +4947,9 @@ function render(){
   navTrack();
   if(MODAL&&MODAL.sticky!==true)paintModal();
   document.getElementById('bar').style.display=(VIEW?'none':'');
-  document.getElementById('logbox').style.display=(VIEW==='form'||VIEW==='me'||VIEW==='stage'||VIEW==='pstage'||VIEW==='kiosk'||VIEW==='wins')?'none':'';
+  /* 7f：現場人員的頁面（報到、兌換、紙本登錄）也不顯示操作紀錄 —— 內容是給開發除錯看的。網址加 &debug=1 就會出現 */
+  document.getElementById('logbox').style.display=(VIEW==='form'||VIEW==='me'||VIEW==='stage'||VIEW==='pstage'||VIEW==='kiosk'||VIEW==='wins'||
+    ((VIEW==='checkin'||VIEW==='paper'||VIEW==='go')&&!/[?&]debug=1/.test(location.search)))?'none':'';
   document.getElementById('bar').innerHTML=
     '<span class="tag'+(ERR?' off':'')+'" title="'+esc(SUPABASE_URL.replace('https://',''))+'">'+(ERR?'連線異常':'已連線')+'</span>'+
     '<span style="color:#C9C6BC">版本 <b style="color:#fff">'+APP_VER+'</b></span>'+
@@ -5684,7 +5688,7 @@ function pgFields(){
   const rows=fldRowsHtml();
   return '<div class="wrap">'+
     crumb([['活動總覽頁',"ROUTE='events';EVID=null;render()"],[e.name,"ROUTE='event';render()"],['欄位設定','']])+
-    '<h1>欄位設定</h1><p class="sub">這場活動的表頭。改動會立刻寫進 form_fields，不需要按儲存</p>'+
+    '<h1>欄位設定</h1><p class="sub">這場活動的表頭。改動會立刻存檔，不需要按儲存</p>'+
     '<p style="margin-bottom:12px">'+
       '<button class="btn" onclick="fieldAddOpen()">＋ 新增欄位</button> '+
       '<button class="btn sec" onclick="tplPickOpen()">從範本庫挑選</button> '+
@@ -5705,7 +5709,7 @@ function pgFields(){
     '設了顯示條件的欄位會跟著它依賴的欄位一起移動，不會被拆散 —— '+
     '因為條件成立的前提是它必須排在後面。順序在放開時才寫進資料庫。</div>'+
     '<div class="info"><b>四個開關決定這個欄位出現在哪些畫面</b>'+
-    '賓客可填＝報名表單　·　後台顯示＝賓客名單頁　·　賓客可見＝個人資訊頁　·　匯出包含＝匯出的 CSV。四個互不相干。</div>'+
+    '賓客可填＝報名表單　·　後台顯示＝賓客名單頁　·　賓客可見＝個人資訊頁　·　匯出包含＝匯出的 Excel。四個互不相干。</div>'+
     '</div>';
 }
 
@@ -6770,6 +6774,32 @@ async function selPatch(patch,word){
   SEL={};SELALL=false;
   await loadEvent(EVID);
 }
+/* 7f：值班同仁。人在現場但不會去報到台，抽獎前在名單篩出來一鍵標記。
+   只動「已核准」的人：已報到的不用標，待審核、退回的不該被標成到場。
+   checked_in_by 寫「值班」，名單與匯出都看得出是這樣報到的。 */
+async function selDuty(){
+  const all=selIds();
+  if(!all.length){alert('請先勾選');return}
+  const ids=all.filter(function(id){const g=GUESTS.filter(x=>x.id===id)[0];return g&&g.status==='approved'});
+  const skip=all.length-ids.length;
+  if(!ids.length){alert('勾選的人都不是「已核准」，沒有可以標記的。\n已報到的不用再標；待審核、退回的不能標。');return}
+  if(!confirm('把 '+ids.length+' 位標記為已報到（值班）？'+
+    (skip?'\n\n另外 '+skip+' 位不是「已核准」，會略過。':'')+
+    '\n\n他們會算進報到人數，「只抽已報到的人」的獎項也抽得到。名單上的核銷人員會顯示「值班」。'))return;
+  const now=new Date().toISOString();
+  let done=0, fail=null;
+  for(const part of chunk(ids,300)){
+    busy('標記中… '+done+' / '+ids.length);
+    const {error}=await sb.from('guests').update({status:'checked',checked_in_at:now,checked_in_by:'值班'})
+      .in('id',part).eq('status','approved');
+    if(error){fail=error;break}
+    done+=part.length;
+  }
+  busy(null);
+  if(fail){alert('標記失敗'+(done?'，前 '+done+' 位已完成，畫面會重新讀取':''));log('批次標記值班失敗',fail.message,true)}
+  else log('批次標記已報到（值班） '+ids.length+' 位','update guests set status=checked, checked_in_by=值班（只動已核准）');
+  SEL={};SELALL=false;await loadEvent(EVID);
+}
 /* 批次設定語言。
    匯入時 Excel 若沒有語言欄，整批會是這場的預設語言，
    邀請信就會一律寄中文 —— 這一顆是補救用的。 */
@@ -6910,7 +6940,7 @@ async function exportXlsx(){
     /* 單選匯出顯示文字不是代號 */
     ordf.forEach(f=>row.push(ansShow(g.id,f)||''));
     row.push(g.table_no||'');
-    row.push({import:'匯入',form:'表單',onsite:'現場'}[g.source]||g.source);
+    row.push({import:'匯入',form:'表單',onsite:'現場',manual:'後台'}[g.source]||g.source);
     row.push((ST[g.status]||{n:g.status}).n);
     row.push(fmtDateTime(g.checked_in_at));
     row.push(g.checked_in_by||'');
@@ -7149,7 +7179,7 @@ function gfFiltered(){
     /* 狀態與來源在資料裡是代碼（checked、onsite…），
        畫面上才翻成中文。搜尋要比對翻譯後的文字，
        不然打「現場」會找不到任何東西 */
-    const SRC={import:'匯入',form:'表單',onsite:'現場'};
+    const SRC={import:'匯入',form:'表單',onsite:'現場',manual:'後台'};
     list=list.filter(g=>String(g.name).toLowerCase().indexOf(k)>=0||
       String(g.email||'').toLowerCase().indexOf(k)>=0||
       String((ST[g.status]||{}).n||g.status).indexOf(GF.kw.trim())>=0||
@@ -7297,7 +7327,7 @@ function gfResHtml(){
       '<td class="nowrap note">'+esc(g.email||'—')+'</td>'+
       '<td class="nowrap note">'+esc(g.checked_in_by||'—')+'</td>'+
       '<td class="nowrap">'+mSentTags(g.id)+'</td>'+
-      '<td class="nowrap note">'+({import:'匯入',form:'表單',onsite:'現場'}[g.source]||g.source)+
+      '<td class="nowrap note">'+({import:'匯入',form:'表單',onsite:'現場',manual:'後台'}[g.source]||g.source)+
         '・'+esc(langName(g.locale||'zh'))+'</td>'+
       '<td class="nowrap">'+act+
         ' <button class="btn b sm" onclick="guestQR('+g.id+')">QR</button>'+
@@ -7313,6 +7343,7 @@ function gfResHtml(){
           '<button class="btn sec sm" onclick="selNames()">已選名單</button> '+
           '<button class="btn g sm" onclick="selPatch({status:\'approved\'},\'通過\')">通過</button> '+
           '<button class="btn sec sm" onclick="selPatch({status:\'rejected\'},\'退回\')">退回</button> '+
+          '<button class="btn sec sm" onclick="selDuty()" title="值班同仁不會去報到台，抽獎前先標記，「只抽已報到」的獎項才抽得到他們">標記為已報到（值班）</button> '+
           '<button class="btn sec sm" onclick="selLang()">設定語言</button> '+
           '<button class="btn sec sm" onclick="selField()">設定欄位值</button> '+
           '<button class="btn d sm" onclick="selDelete()">刪除</button> '+
@@ -7388,7 +7419,7 @@ function selField(){
     const val=clear?'':String(el?el.value:'').trim();
     if(!clear&&val===''){alert('請填值，或勾選「清空這個欄位」');return}
     if(!confirm((clear?'清空':'設定')+' '+ids.length+' 筆的「'+f.label+'」'+
-      (clear?'？':'為「'+val+'」？')+'\n\n原本有值的會被覆蓋，此動作無法復原。'))return;
+      (clear?'？':'為「'+(Array.isArray(f.options)?(function(o){return o?((o.t&&o.t.zh)||o.key):val})(f.options.filter(o=>o.key===val)[0]):val)+'」？')+'\n\n原本有值的會被覆蓋，此動作無法復原。'))return;
 
     m.querySelector('#s').disabled=true;
     busy('寫入中…');
@@ -7459,7 +7490,7 @@ async function saveNewGuest(m){
   const tb=(document.getElementById('agTable')||{}).value||'';
   const row={event_id:EVID,name:n.trim(),
     email:((document.getElementById('agMail')||{}).value||'').trim()||null,
-    status:st,source:'import',locale:(ev().languages&&ev().languages[0])||'zh',
+    status:st,source:'manual',locale:(ev().languages&&ev().languages[0])||'zh',
     token:mkToken(),table_no:tb?parseInt(tb,10):null,data_complete:true};
   /* 狀態選「已報到」時要補上報到資訊，否則名單頁會出現沒有核銷人員的已報到 */
   if(st==='checked'){row.checked_in_at=new Date().toISOString();row.checked_in_by='後台新增'}
@@ -7873,7 +7904,13 @@ function lotQualOk(g,p){
 }
 
 /* 資格條件翻成人看得懂的一句話。後台列表與大螢幕共用。 */
+/* 7f：資格欄位前面標出「只抽已報到」 */
 function lotQualText(p){
+  const ck=(p&&p.checked_only)?'只抽已報到':'';
+  const t=lotQualText0(p);
+  return ck?(t==='全員符合'?ck:ck+'，'+t):t;
+}
+function lotQualText0(p){
   const qs=(p&&Array.isArray(p.quals))?p.quals:[];
   if(!qs.length)return '全員符合';
   return qs.map(q=>{
@@ -7934,7 +7971,8 @@ function lotDrawable(p){
 }
 
 function lotPool(p){
-  return GUESTS.filter(g=>g.status!=='rejected'&&lotQualOk(g,p)).map(g=>g.id);
+  /* 7f：只抽已報到 —— 池子是前端算好送進 lottery_draw／lottery_redraw 的，在這裡擋就兩邊都擋到 */
+  return GUESTS.filter(g=>g.status!=='rejected'&&(!p.checked_only||g.status==='checked')&&lotQualOk(g,p)).map(g=>g.id);
 }
 
 /* 大螢幕可以選的欄位有兩種來源：
@@ -8089,6 +8127,12 @@ function lotForm(id){
            '勾了：只擋這個獎項本身已經登錄過的人。'
           :'不勾：中過任何一個獎的人都抽不到（含被作廢的）。'+
            '勾了：只排除這個獎項本身已經抽中的人。')+'</p>'+
+      /* 7f：只抽已報到。新獎項預設勾；既有獎項照原本存的值（舊資料沒有這欄＝不限） */
+      (paper?''
+        :'<label class="lchk"><input type="checkbox" id="lChk"'+((p?p.checked_only:true)?' checked':'')+'>'+
+         '<span>只抽已報到的人</span></label>'+
+         '<p class="note" style="margin:0 0 10px">勾了：沒報到的人抽不到。值班同仁可以先在賓客名單用「標記為已報到（值班）」。'+
+         ((LOTS.length&&!('checked_only' in LOTS[0]))?'<br><b>資料庫還沒更新（sql_7f），這個勾選暫時存不進去。</b>':'')+'</p>')+
       /* ⚠️ 紙本沒有資格條件。名單本身就是「符合資格的人」，
          抽是在台下用紙本抽的，系統從頭到尾沒有篩選過任何人。
          留著這一區會讓人以為設了就會生效，那是最難查的一種誤會。 */
@@ -8119,10 +8163,12 @@ function lotForm(id){
       draw_mode:(m.querySelector('#lMode')?m.querySelector('#lMode').value:'all')||'all',
       allow_repeat:m.querySelector('#lRep').checked,
       quals:LOTQ.map(q=>({f:parseInt(q.f,10),op:q.op,v:q.op==='filled'?null:(q.v||'')}))};
+    /* 7f：sql_7f 還沒跑時不送這一欄，其餘照常存得進去 */
+    if(m.querySelector('#lChk')&&(!LOTS.length||('checked_only' in LOTS[0])))d.checked_only=m.querySelector('#lChk').checked;
     m.querySelector('#s').disabled=true;
     const r=p? await sb.from('lottery_prizes').update(d).eq('id',p.id)
              : await sb.from('lottery_prizes').insert(Object.assign({sort_order:lotsM().length,mode:LOTMODE},d));
-    if(r.error){alert('儲存失敗');log('儲存抽獎獎項失敗',r.error.message,true);
+    if(r.error){alert(/checked_only/.test(r.error.message)?'儲存失敗：資料庫還沒更新，請先在 Supabase 執行 sql_7f_只抽已報到.sql':'儲存失敗');log('儲存抽獎獎項失敗',r.error.message,true);
       m.querySelector('#s').disabled=false;return}
     log((p?'更新':'新增')+'抽獎獎項：'+name,
         '名額 '+total+'　'+(d.draw_mode==='one'?'一個一個抽':'一次抽出')+
@@ -9802,7 +9848,8 @@ async function stageDraw(){
   const pool=lotPool(p2);
   if(!pool.length){
     STG.busy=false;STG.roll=false;
-    STG.msg='沒有人符合這個獎項的資格條件，請回後台確認設定。';render();return;
+    STG.msg=p2.checked_only?'沒有符合資格又已經報到的人。這個獎項設了「只抽已報到的人」，請確認報到狀況或回後台調整。'
+                          :'沒有人符合這個獎項的資格條件，請回後台確認設定。';render();return;
   }
   /* 資格過了，但人都已經中過獎。這兩種空池子的原因完全不同，
      訊息混在一起的話，現場會往錯的方向去查設定。 */
@@ -10452,7 +10499,7 @@ function pgItems(){
    但掃不到要改用打的時候沒有人打得出來、也唸不出來。
    券號存在的唯一理由，是讓「掃不到就用打的」那一道備援真的可用。 */
 function tkDone(){return GUESTS.filter(g=>g.ticket_no).length}
-function tkTodo(){return GUESTS.filter(g=>!g.ticket_no).length}
+function tkTodo(){return GUESTS.filter(g=>!g.ticket_no&&g.status!=='rejected').length}  /* 7f：退回的人不印券 */
 
 /* 7d：抽獎券號改成整頁（原本是彈窗，左側選取跟不上、內容又越塞越多）。
    ticketBox() 留著當入口，其他地方呼叫它就跳到這一頁 */
@@ -10877,7 +10924,7 @@ function pgCodes(){
     '<div class="info"><b>自助報到機</b>'+
     '一台機器一組代碼，標註建議寫「自助 1 號」，名單上「核銷人員」就會顯示這個名字。'+
     '自助機只能用賓客自己的 QR 報到，不能搜尋、不能新增、不能復原，'+
-    '沒帶 QR 或有狀況的人請引導到人工報到台。</div>'+
+    '沒帶 QR 或有狀況的人請引導到人工報到台。<br><b>要結束自助機：</b>在自助機畫面連點兩下最下面那一行字。</div>'+
     '<div class="info"><b>「裝置設定」欄怎麼看</b>'+
     '工作人員第一次在自己手機輸入代碼成功後，這裡會變成「已設定」。'+
     '準備階段掃一眼就知道誰還沒設定好，不用一個一個問。</div>'+
@@ -10967,6 +11014,8 @@ function ckSwitchUser(){
   if(!confirm('切換身分會清除這台裝置記住的代碼，確定嗎？'))return;
   lsDel(qKey());lsDel(cacheKey());lsDel(undoKey());
   QUEUE=[];UNDOQ=[];LASTREPORT=null;
+  /* 7f：上一個身分的結果（例如「已新增並報到」）不能帶到下一個身分的畫面 */
+  CK={q:'',pending:null,msg:null};RD={guest:null,items:[],busy:0};
   gateFail('');
 }
 async function bootCheckin(fromGate){
@@ -11362,6 +11411,17 @@ function ckSearch(kw){
   });
   return out;
 }
+/* 7f：名單上有、但狀態是退回或邀請池的人。搜尋結果本來就不列他們，
+   只說「查無此人」的話，現場會用「現場新增」把他加進來 —— 等於繞過審核、名單也多一筆重複的人。 */
+function ckBlockedHtml(){
+  const kw=String(CK.q||'').trim().toLowerCase();
+  if(!kw||extractToken(CK.q))return '';
+  const bl=GUESTS.filter(g=>(g.status==='rejected'||g.status==='invited')&&String(g.name||'').toLowerCase().indexOf(kw)>=0);
+  if(!bl.length)return '';
+  return '<div class="warn"><b>名單上有這個名字，但不能在這裡報到</b>'+
+    bl.slice(0,5).map(g=>esc(g.name)+'：'+(g.status==='rejected'?'報名已被退回':'還沒完成報名')).join('<br>')+
+    '<br>請洽負責人確認，不要用現場新增。</div>';
+}
 function extractToken(v){
   v=(v||'').trim();
   const m=v.match(/[?&]t=([a-z0-9]+)/i); if(m)return m[1];
@@ -11374,7 +11434,7 @@ function extractToken(v){
    兌換的對象一定是已報到的人，所以未報到的直接標示出來、不給按鈕 */
 function rdHitsHtml(hits){
   let r='';
-  if(CK.q&&!hits.length)r+='<div class="warn">查無此人。兌換頁不能新增賓客，請確認他是否已完成報到。</div>';
+  if(CK.q&&!hits.length)r+=ckBlockedHtml()||'<div class="warn">查無此人。兌換頁不能新增賓客，請確認他是否已完成報到。</div>';
   r+=hits.slice(0,12).map(h=>{
     const g=h.g;
     const dept=ansAtLabel(g,'部門');
@@ -11397,7 +11457,7 @@ function ckResHtml(){
   const hits=ckSearch(CK.q);
   if(CKROLE==='redeem')return rdHitsHtml(hits);
   let r='';
-  if(CK.q&&!hits.length)r+='<div class="warn">查無此人。若確定不在名單上，可用下方現場新增。</div>';
+  if(CK.q&&!hits.length)r+=ckBlockedHtml()||'<div class="warn">查無此人。若確定不在名單上，可用下方現場新增。</div>';
   r+=hits.slice(0,12).map(h=>{
     const g=h.g;
     const dept=ansAtLabel(g,'部門'),mob=ansAtLabel(g,'手機')||ansAtLabel(g,'分機');
@@ -11827,7 +11887,7 @@ function renderKiosk(){
     '<input type="password" id="ksinput" class="ksin" autocomplete="off" inputmode="none" '+
       'aria-label="掃碼輸入" onkeydown="ksKey(event,this)">'+
     /* 工作人員要結束自助機：連點兩下底部這行。賓客不會去點它 */
-    '<div class="ksfoot" ondblclick="ksExit()">沒有 QR Code，或畫面請您洽服務台時，請至人工報到台</div>'+
+    '<div class="ksfoot" ondblclick="ksExit()">沒有 QR Code，或畫面顯示要洽服務台時，請到人工報到台</div>'+
   '</div>';
 }
 /* =========================================================
@@ -11999,7 +12059,7 @@ function pgWinsPub(){
         '<p class="note" style="margin-top:12px">目前會公告 '+n+' 位。</p>'+
       '</div></div>'+
     '<div class="info"><b>名字旁的小字</b>沿用大螢幕設定，目前是「'+esc(lotFieldName(e.stage_f1))+'」。'+
-      '設定成 Email 的話，公告頁不會顯示 —— 公開頁面不放 Email。到「抽獎 › 電子抽獎 › 大螢幕顯示設定」修改。</div>'+
+      '設定成 Email 的話，公告頁不會顯示 —— 公開頁面不放 Email。到「抽獎 › 顯示設定」修改。</div>'+
     '<div class="warn"><b>重新產生網址</b>網址外流、不想讓外人繼續看時用。舊的 QR 與網址會立刻失效。'+
       '<div style="margin-top:8px"><button class="btn d sm" onclick="winsRegen()">重新產生網址</button></div></div>'+
   '</div>';
@@ -12106,6 +12166,9 @@ async function rdGive(iid){
   const it=r.item||{};
   CK.msg='<div class="big good"><b>'+esc(RD.guest.name)+'　'+esc(it.name||'')+' 已發放</b>'+
     '<small>'+(it.note?esc(it.note)+'　':'')+'剩餘 '+it.left+' 組</small></div>';
+  /* 7f：上方「已發放／剩餘」原本要等下次同步才動，發完當下就先自己加減（同步時會再校正） */
+  if(STATS){STATS.rused=(STATS.rused||0)+1;if(STATS.rleft!=null)STATS.rleft=Math.max(0,STATS.rleft-1);
+    const tt=(STATS.rused||0)+(STATS.rleft||0);STATS.rrate=tt?Math.round(STATS.rused/tt*100):0;}
   log('兌換發放：'+RD.guest.name+' → '+(it.name||''),'剩餘 '+it.left+' 組');
   buzz(true);
   await rdOpen({guest_id:RD.guest.id});
@@ -12130,6 +12193,8 @@ async function rdUndo(iid,iname){
   }
   CK.msg='<div class="info"><b>已撤銷「'+esc(iname)+'」</b>庫存已回補，剩餘 '+r.left+' 組。'+
     (r.audit_ok===false?'<br>⚠️ 操作紀錄沒有寫入，請截圖告知主管。':'')+'</div>';
+  if(STATS){STATS.rused=Math.max(0,(STATS.rused||0)-1);if(STATS.rleft!=null)STATS.rleft=STATS.rleft+1;
+    const tt=(STATS.rused||0)+(STATS.rleft||0);STATS.rrate=tt?Math.round(STATS.rused/tt*100):0;}
   log('兌換撤銷：'+RD.guest.name+' → '+iname,'庫存回補，已寫入稽核紀錄');
   await rdOpen({guest_id:RD.guest.id});
 }
@@ -12232,10 +12297,11 @@ function renderCheckin(){
     h+='<div class="card plain"><h3>手動核銷必須核對第二項資訊</h3>'+
       '<p class="note">同名同姓一定會有。請當面詢問對方下列其中一項，對得上才核銷。</p>'+
       '<div class="kv"><span>姓名</span><b>'+esc(g.name)+'</b></div>'+
-      '<div class="kv"><span>部門</span><b>'+esc(dept||'—')+'</b></div>'+
-      '<div class="kv"><span>號碼後四碼</span><b>'+esc(mob?String(mob).slice(-4):'—')+'</b></div>'+
+      /* 7f：這場沒有部門／手機欄位就不列，免得核對時看到一排「—」 */
+      (FIELDS.some(f=>String(f.label).indexOf('部門')>=0)?'<div class="kv"><span>部門</span><b>'+esc(dept||'—')+'</b></div>':'')+
+      (FIELDS.some(f=>/手機|分機/.test(String(f.label)))?'<div class="kv"><span>號碼後四碼</span><b>'+esc(mob?String(mob).slice(-4):'—')+'</b></div>':'')+
       '<div class="kv"><span>桌次</span><b>'+(g.table_no?g.table_no+' 桌':'—')+'</b></div>'+
-      '<div class="foot" style="margin-top:14px">'+
+      '<div class="foot" style="margin-top:14px;flex-wrap:wrap">'+
         '<button class="btn sec" onclick="CK.pending=null;render()">取消</button>'+
         '<button class="btn b" onclick="ckShowQR('+g.id+')">核對後顯示 QR</button>'+
         '<button class="btn g" onclick="doCheckin('+g.id+',\'manual\')">核對無誤，核銷</button></div></div>';
