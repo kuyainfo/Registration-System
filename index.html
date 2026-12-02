@@ -3292,7 +3292,7 @@ const SUPABASE_URL = 'https://kdodcjlmqmiifztuhepo.supabase.co';
 /* 版本號只顯示在後台最上面那條黑色列，賓客端看不到。
    ⚠️ 每次升版都要改這一行（6x 之前寫在 <title>，結果 6x、6y 都忘了改，分頁一直顯示 6w，
       而且賓客的報名表單分頁也看得到內部版號 —— 2026-11-27 改成這樣）。 */
-const APP_VER = '7a';
+const APP_VER = '7b';
 /* ⚠️ publishable key 是設計成公開的，寫在前端沒有安全性問題。
    真正的防線是 RLS 政策。
 
@@ -10393,9 +10393,162 @@ function ticketBox(){
     '<div class="info"><b>重按不會洗掉已經印好的券</b>'+
     '只補「還沒有券號」的人，已經有號的一律不動。'+
     '活動前臨時加人，再按一次即可，新的人會從目前最大號往下接。</div>'+
+    tkQrBox(done)+
     '<div class="foot"><button class="btn sec" onclick="closeModal(this)">關閉</button>'+
     '<button class="btn" '+(todo?'':'disabled title="每一位都已經有券號了"')+
       ' onclick="ticketAssign(this)">產生券號</button></div>');
+}
+
+/* =========================================================
+   7b　抽獎券 QR 下載（給印刷套印）
+
+   原本是匯出 Excel → 交給 Claude 跑 gen_from_export.py。改成後台直接下載，
+   每場自己出圖，不用等人。規格與腳本一致，印出來的券兩種來源都掃得過：
+     ・QR 內容＝券號本身（A001），紙本抽獎登錄頁只認這個格式
+     ・容錯 H —— 券會被折、被摸、被印刷裁切壓到，H 可以壞掉約三成還讀得到
+     ・SVG 以 mm 出圖，0.6mm 一格、四周留白 4 格（QR 規範的最低留白）
+       券號四碼是版本 1（21 格）→ 成品 (21+8)×0.6 = 17.4mm
+
+   ⚠️ 對照表的路徑是「使用者填的解壓縮資料夾」組出來的。
+      瀏覽器不知道檔案會被解到哪裡，所以一定要問；填錯 Illustrator 會找不到圖。
+   ⚠️ 壓縮檔自己組（只打包不壓縮）。不引外部函式庫：
+      現場網路不穩時 CDN 載不到，整個按鈕就廢了。SVG 本來就小，不壓縮也才幾 MB。
+   ========================================================= */
+const TKQR_DIR_KEY='kuya_tkqr_dir';
+function tkQrDirGet(){try{return localStorage.getItem(TKQR_DIR_KEY)||''}catch(_){return ''}}
+function tkQrDirSet(v){try{localStorage.setItem(TKQR_DIR_KEY,v)}catch(_){}}
+
+/* 要出圖的人：有券號、沒被拒絕，依券號排序（A001…A999、B001…） */
+function tkQrRows(){
+  return GUESTS.filter(g=>g.ticket_no&&g.status!=='rejected')
+    .slice().sort((a,b)=>a.ticket_no<b.ticket_no?-1:a.ticket_no>b.ticket_no?1:0);
+}
+
+function tkQrBox(done){
+  const n=tkQrRows().length, todo=tkTodo();
+  if(!done)return '<div class="card plain" style="margin-top:12px"><b>下載 QR（印刷套印用）</b>'+
+    '<p class="note" style="margin-top:4px">先產生券號，才能下載 QR。</p></div>';
+  return '<div class="card plain" style="margin-top:12px"><b>下載 QR（印刷套印用）</b>'+
+    '<p class="note" style="margin-top:4px">每張券一個 SVG（成品 17.4mm），加一份 Illustrator 套印用的對照表。'+
+    '共 <b>'+n+'</b> 張'+(done>n?'（已拒絕的 '+(done-n)+' 位不出圖）':'')+'。</p>'+
+    (todo?'<div class="warn" style="margin-top:8px"><b>還有 '+todo+' 位沒有券號</b>他們不會出現在壓縮檔裡。要一起印的話，先按下面的「產生券號」。</div>':'')+
+    '<label class="f" style="margin-top:8px"><span>解壓縮到哪個資料夾（對照表的路徑會用這個）</span>'+
+    '<input id="tkqrdir" value="'+esc(tkQrDirGet())+'" placeholder="例：C:\\Users\\abc12\\Desktop\\抽獎券QR"></label>'+
+    '<p class="note">下載後請把壓縮檔「全部解壓縮」到上面這個資料夾，資料夾裡要直接看到 <code>qr_svg</code> 和對照表。路徑會記在這台電腦。</p>'+
+    '<div style="margin-top:8px"><button class="btn b" onclick="tkQrDownload(this)">下載 QR 壓縮檔</button></div></div>';
+}
+
+/* 一張 QR 的 SVG。同一列相鄰的黑格併成一條，檔案小、放大也不會出現細縫 */
+function tkQrSvg(text){
+  const q=qrcode(0,'H');q.addData(text);q.make();
+  const n=q.getModuleCount(), B=4, S=n+B*2, mm=(S*0.6).toFixed(1);
+  let d='';
+  for(let r=0;r<n;r++){
+    let c=0;
+    while(c<n){
+      if(!q.isDark(r,c)){c++;continue}
+      let k=c;while(k<n&&q.isDark(r,k))k++;
+      d+='M'+(c+B)+' '+(r+B)+'h'+(k-c)+'v1h-'+(k-c)+'z';
+      c=k;
+    }
+  }
+  return '<?xml version="1.0" encoding="utf-8"?>\n'+
+    '<svg xmlns="http://www.w3.org/2000/svg" width="'+mm+'mm" height="'+mm+'mm" viewBox="0 0 '+S+' '+S+'" shape-rendering="crispEdges">'+
+    '<rect width="'+S+'" height="'+S+'" fill="#FFFFFF"/><path fill="#000000" d="'+d+'"/></svg>\n';
+}
+
+/* ---- 最小 ZIP（只打包不壓縮，檔名 UTF-8）---- */
+let ZIPCRC=null;
+function zipCrc(u8){
+  if(!ZIPCRC){ZIPCRC=new Uint32Array(256);
+    for(let i=0;i<256;i++){let c=i;for(let k=0;k<8;k++)c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);ZIPCRC[i]=c>>>0}}
+  let c=0xFFFFFFFF;for(let i=0;i<u8.length;i++)c=ZIPCRC[(c^u8[i])&255]^(c>>>8);
+  return (c^0xFFFFFFFF)>>>0;
+}
+function zipBuild(files){
+  const te=new TextEncoder(), parts=[], cen=[];
+  const now=new Date();
+  const dt=((now.getHours()<<11)|(now.getMinutes()<<5)|(now.getSeconds()>>1))&0xFFFF;
+  const dd=(((now.getFullYear()-1980)<<9)|((now.getMonth()+1)<<5)|now.getDate())&0xFFFF;
+  let off=0;
+  files.forEach(function(f){
+    const nm=te.encode(f.name), data=(typeof f.data==='string')?te.encode(f.data):f.data;
+    const crc=zipCrc(data);
+    const h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);
+    h.setUint16(10,dt,true);h.setUint16(12,dd,true);h.setUint32(14,crc,true);
+    h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);h.setUint16(26,nm.length,true);h.setUint16(28,0,true);
+    parts.push(new Uint8Array(h.buffer),nm,data);
+    const c=new DataView(new ArrayBuffer(46));
+    c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(10,0,true);
+    c.setUint16(12,dt,true);c.setUint16(14,dd,true);c.setUint32(16,crc,true);
+    c.setUint32(20,data.length,true);c.setUint32(24,data.length,true);c.setUint16(28,nm.length,true);
+    c.setUint16(30,0,true);c.setUint16(32,0,true);c.setUint16(34,0,true);c.setUint16(36,0,true);c.setUint32(38,0,true);
+    c.setUint32(42,off,true);
+    cen.push(new Uint8Array(c.buffer),nm);
+    off+=30+nm.length+data.length;
+  });
+  let cl=0;cen.forEach(x=>cl+=x.length);
+  const e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true);e.setUint16(4,0,true);e.setUint16(6,0,true);
+  e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);
+  e.setUint32(12,cl,true);e.setUint32(16,off,true);e.setUint16(20,0,true);
+  return new Blob(parts.concat(cen,[new Uint8Array(e.buffer)]),{type:'application/zip'});
+}
+
+function csvCell(v){const t=String(v==null?'':v);return /[",\r\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t}
+
+async function tkQrDownload(btn){
+  const inp=document.getElementById('tkqrdir');
+  let dir=String(inp?inp.value:'').trim().replace(/^"+|"+$/g,'').replace(/[\\\/]+$/,'');
+  if(!dir){alert('請先填「解壓縮到哪個資料夾」。\n對照表裡的圖檔路徑要靠它，Illustrator 才找得到圖。');if(inp)inp.focus();return}
+  if(!/^[A-Za-z]:\\/.test(dir)&&!/^\\\\/.test(dir)&&!/^\//.test(dir)){
+    if(!confirm('「'+dir+'」看起來不是完整路徑（例：C:\\Users\\…）。\nIllustrator 可能會找不到圖，確定要用這個嗎？'))return;
+  }
+  tkQrDirSet(dir);
+  const rows=tkQrRows();
+  if(!rows.length){alert('沒有可以出圖的券號。');return}
+  const e=ev()||{name:''};
+  /* 對照表的附加欄：沿用大螢幕那兩欄（姓名已經固定有了，不重複） */
+  const keys=[e.stage_f1,e.stage_f2].filter(function(k,i,a){return k&&k!=='name'&&a.indexOf(k)===i});
+  const win=/^[A-Za-z]:\\|^\\\\/.test(dir), sep=win?'\\':'/';
+
+  btn.disabled=true;const old=btn.textContent;btn.textContent='產生中…';
+  await new Promise(r=>setTimeout(r,30));      // 讓按鈕先變字，再開始跑
+  try{
+    const files=[], lines=[];
+    lines.push(['券號','姓名'].concat(keys.map(lotFieldName),['QR檔名','QR完整路徑','QR路徑_Illustrator']).map(csvCell).join(','));
+    rows.forEach(function(g){
+      const tk=String(g.ticket_no).trim().toUpperCase(), fn=tk+'.svg';
+      files.push({name:'qr_svg/'+fn,data:tkQrSvg(tk)});
+      const full=dir+sep+'qr_svg'+sep+fn;
+      lines.push([tk,String(g.name||'').trim()].concat(keys.map(k=>lotVal(g.id,k)),
+        [fn,full,'file:///'+full.replace(/\\/g,'/').replace(/^\/+/,'')]).map(csvCell).join(','));
+    });
+    files.push({name:'券號QR對照表.csv',data:'\uFEFF'+lines.join('\r\n')+'\r\n'});
+    const N=Math.min(30,rows.length);
+    files.push({name:'預覽_列印測試.html',data:'<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>抽獎券 QR 列印測試</title><style>'+
+      'body{font-family:"Microsoft JhengHei",sans-serif;margin:24px;color:#111}.note{font-size:13px;color:#666;line-height:1.7}'+
+      '.grid{display:flex;flex-wrap:wrap;gap:14px;margin-top:18px}'+
+      '.card{width:91mm;height:55mm;border:1px dashed #bbb;border-radius:4px;display:flex;align-items:center;gap:8mm;padding:6mm;box-sizing:border-box}'+
+      '.card img{width:17.4mm;height:17.4mm}.tk{font-family:Consolas,monospace;font-size:26px;font-weight:700;letter-spacing:.08em}'+
+      '.nm{font-size:15px;margin-top:4px}@media print{.note,h1{display:none}}</style></head><body>'+
+      '<h1>抽獎券 QR 列印測試（前 '+N+' 張，共 '+rows.length+' 張）</h1>'+
+      '<p class="note">'+esc(e.name)+'。虛線框是名片尺寸 91×55mm 示意，不是正式版面。QR 成品約 17.4mm。列印出來用紙本登錄頁實際掃過再交印刷。</p><div class="grid">'+
+      rows.slice(0,N).map(g=>'<div class="card"><img src="qr_svg/'+esc(g.ticket_no)+'.svg"><div><div class="tk">'+esc(g.ticket_no)+
+        '</div><div class="nm">'+esc(g.name)+'</div></div></div>').join('')+'</div></body></html>\n'});
+
+    const blob=zipBuild(files);
+    const d=new Date(), ymd=d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+    a.download=safeName(e.name)+'_抽獎券QR_'+ymd+'.zip';document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    log('下載抽獎券 QR '+rows.length+' 張',rows[0].ticket_no+' ～ '+rows[rows.length-1].ticket_no+'　資料夾：'+dir);
+    toast('已下載 '+rows.length+' 張 QR');
+  }catch(err){
+    alert('產生失敗：'+(err&&err.message||err));
+    log('下載抽獎券 QR 失敗',String(err&&err.message||err),true);
+  }finally{btn.disabled=false;btn.textContent=old}
 }
 
 /* 編號一律由資料庫算（ticket_assign）。
